@@ -16,12 +16,13 @@ echo "============================================================"
 
 echo "[SCRIPT] Cloning repositories..."
 
-if [ -d "trusted-firmware-a" ] && git -C "trusted-firmware-a" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "trusted-firmware-a repository already exists"
+if [ -d "arm-trusted-firmware" ] && git -C "arm-trusted-firmware" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "arm-trusted-firmware repository already exists"
 else
-    git clone --recurse-submodules --depth 1 \
-        --branch v2.16.0 \
-        https://git.trustedfirmware.org/TF-A/trusted-firmware-a.git
+    git clone --depth 1 --branch lts-v2.16.0 https://github.com/ARM-software/arm-trusted-firmware.git
+    cd arm-trusted-firmware/
+    git submodule update --init contrib/dtc
+    cd ..
 fi
 
 if [ -d "rkbin" ] && git -C "rkbin" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -37,8 +38,8 @@ if [ -d "u-boot" ] && git -C "u-boot" rev-parse --is-inside-work-tree >/dev/null
     echo "u-boot repository already exists"
 else
     git clone --depth 1 \
-    --branch v2026.10 \
-    https://source.denx.de/u-boot/u-boot.git
+        --branch v2026.10 \
+        https://source.denx.de/u-boot/u-boot.git
 fi
 
 echo "[SCRIPT] Configuring Rockchip DDR initialization..."
@@ -58,7 +59,7 @@ cd ..
 
 echo "[SCRIPT] Compiling TrustedFirmware-A..."
 
-cd "$WORK_DIR/trusted-firmware-a"
+cd "$WORK_DIR/arm-trusted-firmware"
 
 unset BL31 # var must be empty! if present, make will skip the bl31 target
 
@@ -69,7 +70,7 @@ make CROSS_COMPILE="$CROSS_COMPILE" \
      bl31 \
      -j"$JOBS"
 
-export BL31="$WORK_DIR/trusted-firmware-a/build/rk3588/release/bl31/bl31.elf"
+export BL31="$WORK_DIR/arm-trusted-firmware/build/rk3588/release/bl31/bl31.elf"
 # alternative: instead of compiling TF-A, use precompiled BL31 from rockchip:
 # export BL31="$WORK_DIR/rkbin/bin/rk35/rk3588_bl31_v1.56.elf"
 
@@ -118,7 +119,7 @@ cp "$WORK_DIR/u-boot/u-boot-rockchip-spi.bin" "$WORK_DIR/output/"
 
 echo ""
 echo "============================================================"
-echo " BUILD COMPLETE"
+echo " U-BOOT BUILD COMPLETE"
 echo "============================================================"
 
 echo ""

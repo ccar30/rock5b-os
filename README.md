@@ -1,2 +1,2 @@
-# rock5b-uboot
-Simple script to compile the mainline u-boot for the Radxa Rock 5B
+# rock5b-os
+Simple scripts to compile the components that make a simple Linux Operating System for the Radxa Rock 5B
