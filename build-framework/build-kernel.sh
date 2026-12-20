@@ -46,8 +46,8 @@ make ARCH="$ARCH" \
     --enable MMC_BLOCK \
     --enable EXT4_FS \
     --enable DRM \
-    --module DRM_PANTHOR \
     --enable MEDIA_SUPPORT \
+    --module DRM_PANTHOR \
     --module VIDEO_DEV \
     --module VIDEO_HANTRO \
     --module VIDEO_HANTRO_ROCKCHIP \
@@ -73,10 +73,6 @@ mkdir -p "${OUT_DIR}/modules"
 
 cp arch/arm64/boot/Image "${OUT_DIR}/Image"
 cp arch/arm64/boot/dts/rockchip/rk3588-rock-5b.dtb "${OUT_DIR}/rk3588-rock-5b.dtb"
-make ARCH="$ARCH" \
-    CROSS_COMPILE="$CROSS_COMPILE" \
-    INSTALL_MOD_PATH="${OUT_DIR}/modules" \
-    modules_install
 
 echo ""
 echo "============================================================"

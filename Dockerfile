@@ -16,15 +16,20 @@ RUN apt-get update && apt-get install -y \
 	cmake \
 	cpio \
 	curl \
+	debian-archive-keyring \
 	device-tree-compiler \
 	dosfstools \
 	dwarves \
+	e2fsprogs \
+	fakechroot \
+	fakeroot \
 	file \
 	flex \
 	g++ \
 	gcc \
 	gcc-aarch64-linux-gnu \
 	gdb \
+	gdisk \
 	git \
 	kmod \
 	libelf-dev \
@@ -33,6 +38,7 @@ RUN apt-get update && apt-get install -y \
 	libssl-dev \
 	libtool \
 	make \
+	mmdebstrap \
 	mtools  \
 	parted \
 	perl \
@@ -40,8 +46,10 @@ RUN apt-get update && apt-get install -y \
 	python3-dev \
 	python3-pyelftools \
 	python3-setuptools \
+	qemu-user-static \
 	rsync \
 	swig \
+	uuid-runtime \
 	u-boot-tools \
 	udev \
 	wget \
