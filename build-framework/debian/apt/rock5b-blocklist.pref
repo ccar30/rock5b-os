@@ -1,0 +1,46 @@
+# Keeps heavyweight recommended packages out of the minimal desktop image
+# (about 1.4GB in total). A package pinned to -1 is never installed, not even
+# as a recommendation. Delete an entry (or this file) on the device to allow
+# installing it again.
+
+# Pulls in QtWebEngine; firefox-esr is the browser
+Package: konqueror
+Pin: release a=*
+Pin-Priority: -1
+
+# Recommended by ark for RAR archives; depends on GNUstep, which drags in
+# dpkg-dev, build-essential and the whole GCC/G++ toolchain
+Package: unar
+Pin: release a=*
+Pin-Priority: -1
+
+# Metapackage pulling ~700MB of extra Noto fonts (noto-extra, cjk-extra,
+# ui-extra, unhinted); desktop.list installs a lighter set
+Package: fonts-noto fonts-noto-extra fonts-noto-cjk-extra fonts-noto-ui-extra fonts-noto-unhinted
+Pin: release a=*
+Pin-Priority: -1
+
+# Input method dictionaries (130MB), only used by the emoji picker without ibus
+Package: ibus-data
+Pin: release a=*
+Pin-Priority: -1
+
+# Plasma Vault (cryfs) and the Kup backup tool (bup, git)
+Package: plasma-vault kup-backup
+Pin: release a=*
+Pin-Priority: -1
+
+# Samba server tools for Dolphin's "share this folder" (browsing SMB shares still works)
+Package: kdenetwork-filesharing
+Pin: release a=*
+Pin-Priority: -1
+
+# Speech recognition model recommended through ffmpeg
+Package: pocketsphinx-en-us
+Pin: release a=*
+Pin-Priority: -1
+
+# GPU firmware for hardware that can't be attached to this board
+Package: firmware-nvidia-graphics firmware-intel-graphics firmware-amd-graphics
+Pin: release a=*
+Pin-Priority: -1

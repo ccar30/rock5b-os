@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# First boot setup for the Rock 5B Debian image, run once by rock5b-firstboot.service:
+#  - grows the root partition and filesystem to fill the boot media
+#  - generates this machine's SSH host keys (the image ships without any)
+set -euo pipefail
+
+DONE_FLAG="/var/lib/rock5b/firstboot.done"
+
+log() { echo "rock5b-firstboot: $*"; }
+
+grow_root() {
+    local majmin part_sys part_dev disk_dev part_num rc=0
+
+    # Works even though the kernel calls the root device /dev/root (no initramfs)
+    majmin="$(mountpoint -d /)"
+    part_sys="$(readlink -f "/sys/dev/block/${majmin}")"
+    if [[ ! -f "${part_sys}/partition" ]]; then
+        log "root filesystem is not on a partition, not resizing"
+        return 0
+    fi
+    part_num="$(<"${part_sys}/partition")"
+    part_dev="/dev/$(basename "$part_sys")"
+    disk_dev="/dev/$(basename "$(dirname "$part_sys")")"
+
+    # The image is smaller than the media: put the backup GPT header at the real end of the disk
+    log "relocating the backup GPT header of ${disk_dev}"
+    sgdisk --move-second-header "$disk_dev" >/dev/null 2>&1 || true
+
+    log "growing partition ${part_num} of ${disk_dev}"
+    growpart "$disk_dev" "$part_num" || rc=$?
+    case $rc in
+        0) ;;
+        1) log "partition already fills the disk" ;;
+        *) log "growpart failed (exit ${rc})"; return 1 ;;
+    esac
+
+    log "growing filesystem on ${part_dev}"
+    resize2fs "$part_dev"
+}
+
+generate_ssh_host_keys() {
+    log "generating SSH host keys"
+    ssh-keygen -A
+}
+
+grow_root
+generate_ssh_host_keys
+
+mkdir -p "$(dirname "$DONE_FLAG")"
+touch "$DONE_FLAG"
+log "done"

@@ -1,146 +1,105 @@
 #!/usr/bin/env bash
-set -euo pipefail
+# ============================================================
+# ROCK 5B - Debian + KDE Plasma (Wayland) image
+# Builds a bootable SD card / eMMC / NVMe image from the outputs of
+# build-bootloader.sh and build-kernel.sh.
+#
+# Settings:     debian/config.sh (overridable from the environment)
+# Packages:     debian/packages/*.list
+# Rootfs files: debian/overlay/, debian/hooks/customize.sh
+# ============================================================
 
-# ================= CONFIGURATION =================
-BOOT_OFFSET_MB=16
-BOOT_SIZE_MB=512
-ROOT_SIZE_MB=8192
-# Leaves 16MB padding at the end for secondary GPT header
-IMG_SIZE_MB=$((BOOT_OFFSET_MB + BOOT_SIZE_MB + ROOT_SIZE_MB + 16))
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
+source "${FRAMEWORK_DIR}/debian/config.sh"
+source "${FRAMEWORK_DIR}/debian/lib/rootfs.sh"
+source "${FRAMEWORK_DIR}/debian/lib/image.sh"
 
-KERNEL_IMAGE="./linux/arch/arm64/boot/Image"
-DTB_FILE="./linux/arch/arm64/boot/dts/rockchip/rk3588-rock-5b.dtb"
-KERNEL_SRC_DIR="./linux"
+KERNEL_OUT="${OUTPUT_DIR}/linux"
+KERNEL_IMAGE="${KERNEL_OUT}/Image"
+KERNEL_DTB="${KERNEL_OUT}/dtbs/${BOARD_DTB}"
+UBOOT_BIN="${OUTPUT_DIR}/bootloader/u-boot-rockchip.bin"
+IMAGE_DIR="${OUTPUT_DIR}/debian"
+IMAGE_FILE="${IMAGE_DIR}/rock5b-debian-${DEBIAN_SUITE}-kde.img"
 
-DEBIAN_SUITE="trixie"
-HOSTNAME="rock5b"
-DEFAULT_USER="debian"
-DEFAULT_PASS="debian"
+WORK_DIR=""
 
-# "task" = closer to Debian installer (task-kde-desktop)
-# "minimal" = leaner Plasma desktop (kde-plasma-desktop + sddm)
-KDE_PROFILE="task"
+cleanup() {
+    [[ -n "$WORK_DIR" && -d "$WORK_DIR" ]] || return 0
+    # Never delete through a mount mmdebstrap may have left behind after a failure
+    if findmnt -rn -o TARGET | grep "^${WORK_DIR}/" >/dev/null; then
+        log_warn "Unmounting leftover mounts under ${WORK_DIR}"
+        findmnt -rn -o TARGET | grep "^${WORK_DIR}/" | sort -r | xargs -r -n1 umount -l || true
+    fi
+    rm -rf --one-file-system "$WORK_DIR"
+}
 
-OUTPUT_IMG="./output/rock5b-debian-${DEBIAN_SUITE}-kde.img"
-# =================================================
+check_prerequisites() {
+    log_step "Checking prerequisites"
 
-if [[ ! -f "$KERNEL_IMAGE" || ! -f "$DTB_FILE" ]]; then
-    echo "Error: Kernel Image or DTB not found. Check paths at top of script."
-    exit 1
-fi
+    require_root
+    require_cmds mmdebstrap rsync mkfs.ext4 e2fsck dumpe2fs mkfs.vfat mmd mcopy sgdisk uuidgen findmnt
 
-if [[ ! -f "$KERNEL_SRC_DIR/Makefile" ]]; then
-    echo "Error: Kernel source not found, could not install modules into rootfs."
-    exit 1
-fi
+    if [[ "$(uname -m)" != "aarch64" && ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then
+        die "Building on $(uname -m) needs a qemu-aarch64 binfmt handler on the Docker host (e.g. docker run --privileged --rm tonistiigi/binfmt --install arm64)"
+    fi
 
-mkdir -p "$(dirname "$OUTPUT_IMG")"
+    require_file "$KERNEL_IMAGE" "Kernel image not found, run build-kernel.sh first"
+    require_file "$KERNEL_DTB" "Device tree not found, run build-kernel.sh first"
+    require_file "${KERNEL_OUT}/kernel.release" "Kernel release file not found, run build-kernel.sh first"
+    KERNEL_RELEASE="$(<"${KERNEL_OUT}/kernel.release")"
+    [[ -d "${KERNEL_OUT}/modules/${KERNEL_RELEASE}" ]] || die "Kernel modules not found, run build-kernel.sh first"
 
-WORK_DIR=$(mktemp -d)
-trap 'rm -rf "$WORK_DIR"' EXIT
+    if [[ -f "$UBOOT_BIN" ]]; then
+        log_info "U-Boot: ${UBOOT_BIN}"
+    else
+        log_warn "U-Boot not found (${UBOOT_BIN}): the image will only boot with U-Boot in SPI flash. Run build-bootloader.sh to include it."
+        UBOOT_BIN=""
+    fi
 
-ROOTFS_DIR="$WORK_DIR/rootfs"
-BOOT_PART_IMG="$WORK_DIR/boot.fat32"
-ROOT_PART_IMG="$WORK_DIR/root.ext4"
+    log_info "Kernel: ${KERNEL_RELEASE}"
+    log_info "Suite: ${DEBIAN_SUITE}, profile: ${DESKTOP_PROFILE}, user: ${DEFAULT_USER}"
+}
 
-BOOT_PARTUUID=$(uuidgen)
-ROOT_PARTUUID=$(uuidgen)
-ROOT_OFFSET_MB=$((BOOT_OFFSET_MB + BOOT_SIZE_MB))
+main() {
+    log_banner "ROCK 5B - DEBIAN ${DEBIAN_SUITE^^} + KDE PLASMA IMAGE BUILD"
 
-echo "Generated Boot PARTUUID: $BOOT_PARTUUID"
-echo "Generated Root PARTUUID: $ROOT_PARTUUID"
+    check_prerequisites
 
-BASE_PKGS="systemd-sysv,udev,kmod,iproute2,iputils-ping,netbase,ca-certificates,locales,tzdata,sudo,openssh-server,network-manager,firmware-linux-free"
+    # Kept on the container's own filesystem: the bind-mounted build-framework
+    # directory can't hold device nodes and root-owned files on macOS hosts
+    WORK_DIR="$(mktemp -d "${TMPDIR:-/var/tmp}/rock5b-debian.XXXXXX")"
+    trap cleanup EXIT
 
-if [[ "$KDE_PROFILE" == "task" ]]; then
-    DESKTOP_PKGS="task-kde-desktop,plasma-nm"
-elif [[ "$KDE_PROFILE" == "minimal" ]]; then
-    DESKTOP_PKGS="kde-plasma-desktop,sddm,plasma-nm,pipewire-pulse,wireplumber"
-else
-    echo "Error: Unsupported KDE_PROFILE='$KDE_PROFILE' (use 'task' or 'minimal')."
-    exit 1
-fi
+    local rootfs="${WORK_DIR}/rootfs"
+    local boot_img="${WORK_DIR}/boot.vfat"
+    local root_img="${WORK_DIR}/root.ext4"
+    local boot_partuuid root_partuuid final_file
+    boot_partuuid="$(uuidgen)"
+    root_partuuid="$(uuidgen)"
+    log_info "Boot PARTUUID: ${boot_partuuid}"
+    log_info "Root PARTUUID: ${root_partuuid}"
 
-echo "[1/6] Building stock-like Debian $DEBIAN_SUITE (arm64) + KDE Plasma rootfs via mmdebstrap..."
-mkdir -p "$ROOTFS_DIR"
-mmdebstrap \
-  --mode=unshare \
-  --architectures=arm64 \
-  --variant=standard \
-  --keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
-  --components="main,contrib,non-free-firmware" \
-  --aptopt='APT::Install-Recommends "true"' \
-  --include="${BASE_PKGS},${DESKTOP_PKGS}" \
-  --customize-hook="echo '$HOSTNAME' > \"\$1/etc/hostname\"" \
-  --customize-hook="printf '127.0.0.1 localhost\n127.0.1.1 %s\n' '$HOSTNAME' > \"\$1/etc/hosts\"" \
-  --customize-hook="chroot \"\$1\" useradd -m -s /bin/bash -G sudo,netdev,audio,video,render,input '$DEFAULT_USER'" \
-  --customize-hook="echo '$DEFAULT_USER:$DEFAULT_PASS' | chroot \"\$1\" chpasswd" \
-  --customize-hook="chroot \"\$1\" passwd -l root" \
-  --customize-hook="chroot \"\$1\" systemctl enable serial-getty@ttyS2.service NetworkManager systemd-timesyncd" \
-  --customize-hook="rm -f \"\$1/etc/resolv.conf\" && ln -s ../run/systemd/resolve/stub-resolv.conf \"\$1/etc/resolv.conf\"" \
-  "$DEBIAN_SUITE" \
-  "$ROOTFS_DIR" \
-  "deb https://deb.debian.org/debian ${DEBIAN_SUITE} main contrib non-free-firmware" \
-  "deb https://security.debian.org/debian-security ${DEBIAN_SUITE}-security main contrib non-free-firmware" \
-  "deb https://deb.debian.org/debian ${DEBIAN_SUITE}-updates main contrib non-free-firmware"
+    build_rootfs "$rootfs"
+    install_kernel_modules "$rootfs" "$KERNEL_OUT" "$KERNEL_RELEASE"
+    finalize_rootfs "$rootfs" "$root_partuuid" "$boot_partuuid"
+    verify_rootfs "$rootfs" "$KERNEL_RELEASE"
 
-cat <<EOF > "$ROOTFS_DIR/etc/apt/sources.list"
-deb https://deb.debian.org/debian ${DEBIAN_SUITE} main contrib non-free-firmware
-deb https://deb.debian.org/debian ${DEBIAN_SUITE}-security main contrib non-free-firmware
-deb https://deb.debian.org/debian ${DEBIAN_SUITE}-updates main contrib non-free-firmware
-EOF
+    make_root_partition "$rootfs" "$root_img"
+    make_boot_partition "$boot_img" "$KERNEL_IMAGE" "$KERNEL_DTB" "$root_partuuid"
+    rm -rf "$IMAGE_DIR"
+    assemble_image "$IMAGE_FILE" "$boot_img" "$root_img" "$boot_partuuid" "$root_partuuid" "$UBOOT_BIN"
 
-cat <<EOF > "$ROOTFS_DIR/etc/fstab"
-PARTUUID=${ROOT_PARTUUID}  /      ext4  defaults,noatime  0  1
-PARTUUID=${BOOT_PARTUUID}  /boot  vfat  defaults,noatime  0  2
-EOF
+    if [[ "$COMPRESS_IMAGE" != "none" ]]; then
+        log_step "Compressing image (${COMPRESS_IMAGE})"
+    fi
+    final_file="$(compress_image "$IMAGE_FILE")"
+    (cd "$IMAGE_DIR" && sha256sum "$(basename "$final_file")" > "$(basename "$final_file").sha256")
 
-echo "[2/6] Installing kernel modules into rootfs..."
-make -C "$KERNEL_SRC_DIR" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- INSTALL_MOD_PATH="$ROOTFS_DIR" modules_install
+    log_banner "DEBIAN IMAGE BUILD COMPLETE"
+    log_info "Generated files:"
+    ls -lh "$IMAGE_DIR"
+    log_info "Login: ${DEFAULT_USER} / ${DEFAULT_PASS}"
+    log_info "Flash with: sudo dd if=$(basename "$IMAGE_FILE") of=/dev/<sdcard> bs=4M status=progress conv=fsync"
+}
 
-echo "[3/6] Creating FAT32 boot partition image (${BOOT_SIZE_MB}MB)..."
-truncate -s "${BOOT_SIZE_MB}M" "$BOOT_PART_IMG"
-mkfs.vfat -F 32 -n "BOOT" "$BOOT_PART_IMG" >/dev/null
-
-cat <<EOF > "$WORK_DIR/extlinux.conf"
-DEFAULT debian
-TIMEOUT 20
-
-LABEL debian
-    MENU LABEL Debian (${DEBIAN_SUITE}) KDE Plasma
-    LINUX /Image
-    FDT /rk3588-rock-5b.dtb
-    APPEND root=PARTUUID=${ROOT_PARTUUID} rootwait rw console=ttyS2,1500000n8
-EOF
-
-mmd -i "$BOOT_PART_IMG" ::/extlinux
-mcopy -i "$BOOT_PART_IMG" "$KERNEL_IMAGE" ::/Image
-mcopy -i "$BOOT_PART_IMG" "$DTB_FILE" ::/rk3588-rock-5b.dtb
-mcopy -i "$BOOT_PART_IMG" "$WORK_DIR/extlinux.conf" ::/extlinux/extlinux.conf
-
-echo "[4/6] Creating ext4 rootfs partition image (${ROOT_SIZE_MB}MB) without mounting..."
-truncate -s "${ROOT_SIZE_MB}M" "$ROOT_PART_IMG"
-mkfs.ext4 -F -L "ROOTFS" -d "$ROOTFS_DIR" "$ROOT_PART_IMG" >/dev/null
-
-echo "[5/6] Creating GPT disk image (${IMG_SIZE_MB}MB) with matching PARTUUIDs..."
-rm -f "$OUTPUT_IMG"
-truncate -s "${IMG_SIZE_MB}M" "$OUTPUT_IMG"
-
-sgdisk --clear \
-  --new=1:${BOOT_OFFSET_MB}M:+${BOOT_SIZE_MB}M \
-  --typecode=1:EF00 \
-  --change-name=1:"BOOT" \
-  --partition-guid=1:"${BOOT_PARTUUID}" \
-  --attributes=1:set:2 \
-  --new=2:${ROOT_OFFSET_MB}M:+${ROOT_SIZE_MB}M \
-  --typecode=2:8300 \
-  --change-name=2:"ROOTFS" \
-  --partition-guid=2:"${ROOT_PARTUUID}" \
-  "$OUTPUT_IMG" >/dev/null
-
-echo "[6/6] Assembling partitions into $OUTPUT_IMG..."
-dd if="$BOOT_PART_IMG" of="$OUTPUT_IMG" bs=1M seek="$BOOT_OFFSET_MB" conv=notrunc status=none
-dd if="$ROOT_PART_IMG" of="$OUTPUT_IMG" bs=1M seek="$ROOT_OFFSET_MB" conv=notrunc status=none
-
-echo "Done! Built $OUTPUT_IMG successfully"
-echo "Flash to SD card on host with: sudo dd if=$OUTPUT_IMG of=/dev/mmcblk1 bs=4M status=progress conv=fsync"
+main "$@"

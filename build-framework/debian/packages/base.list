@@ -1,0 +1,47 @@
+# Base system, installed on top of the "important" mmdebstrap variant.
+# One or more packages per line, "#" starts a comment.
+
+# systemd, sessions, swap on zram
+systemd-sysv
+systemd-timesyncd
+systemd-zram-generator
+dbus-user-session
+libpam-systemd
+udev
+kmod
+
+# localisation
+locales
+tzdata
+keyboard-configuration
+console-setup
+
+# administration
+sudo
+ca-certificates
+curl
+bash-completion
+less
+pciutils
+usbutils
+
+# first boot: grow the root partition and filesystem
+cloud-guest-utils
+gdisk
+fdisk
+e2fsprogs
+dosfstools
+
+# networking
+network-manager
+wpasupplicant
+iw
+rfkill
+wireless-regdb
+openssh-server
+iproute2
+iputils-ping
+netbase
+
+# bluetooth
+bluez

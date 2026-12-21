@@ -1,0 +1,42 @@
+# KDE Plasma (Wayland session) and a curated set of applications.
+
+# Plasma
+kde-plasma-desktop
+sddm
+kwin-wayland
+xwayland
+xdg-desktop-portal-kde
+plasma-nm
+plasma-pa
+bluedevil
+powerdevil
+kscreen
+systemsettings
+kinfocenter
+
+# fonts (the fonts-noto metapackage is blocked in the minimal profile, it is huge)
+fonts-noto-core
+fonts-noto-ui-core
+fonts-noto-mono
+fonts-noto-cjk
+fonts-noto-color-emoji
+
+# graphics: Mesa (Panthor / Panfrost GL and PanVK Vulkan) + diagnostics
+libgl1-mesa-dri
+mesa-vulkan-drivers
+mesa-utils
+
+# audio: PipeWire, HDMI and headphone jack
+pipewire-audio
+alsa-ucm-conf
+alsa-utils
+
+# applications
+konsole
+dolphin
+kwrite
+ark
+gwenview
+okular
+kde-spectacle
+firefox-esr

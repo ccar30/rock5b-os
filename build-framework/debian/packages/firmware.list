@@ -1,0 +1,16 @@
+# Firmware for the on-board devices and the usual M.2 E-key Wi-Fi/BT cards.
+
+# Mali-G610 CSF firmware (arm/mali/arch10.8/mali_csffw.bin): without it
+# Panthor doesn't load and Plasma falls back to software rendering
+firmware-misc-nonfree
+# RTL8125B Ethernet, RTL8852BE (Radxa A8) / RTL8822CE Wi-Fi and Bluetooth
+firmware-realtek
+# Intel AX200 / AX210 / BE200
+firmware-iwlwifi
+# MediaTek MT7921 / MT7922 / MT7925
+firmware-mediatek
+# Qualcomm Atheros
+firmware-atheros
+# Broadcom
+firmware-brcm80211
+firmware-linux-free

@@ -56,8 +56,9 @@ dkms.conf
 # debug information files
 *.dwo
 
-output/
-rkbin/
-arm-trusted-firmware/
-u-boot/
-linux/
+/build-framework/sources/
+/build-framework/build/
+/build-framework/output/
+
+# Rootfs overlay files are tracked as-is (the C patterns above, like *.d, don't apply)
+!/build-framework/debian/overlay/**

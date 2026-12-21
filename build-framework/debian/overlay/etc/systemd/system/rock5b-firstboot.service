@@ -1,0 +1,14 @@
+[Unit]
+Description=Rock 5B first boot setup (grow root filesystem, generate SSH host keys)
+After=local-fs.target systemd-remount-fs.service
+Before=ssh.service display-manager.service
+ConditionPathExists=!/var/lib/rock5b/firstboot.done
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/rock5b-firstboot
+RemainAfterExit=yes
+StandardOutput=journal+console
+
+[Install]
+WantedBy=multi-user.target

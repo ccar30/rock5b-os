@@ -1,138 +1,144 @@
-
-#!/bin/bash
-set -Eeuo pipefail
-
+#!/usr/bin/env bash
 # ============================================================
-# ROCK 5B - Mainline U-Boot build environment
+# ROCK 5B - Bootloader build
+# Mainline TF-A (BL31) + mainline U-Boot, with the Rockchip DDR
+# init blob (TPL) from rkbin.
 # ============================================================
 
-WORK_DIR="${PWD}"
-CROSS_COMPILE="aarch64-linux-gnu-"
-JOBS="$(nproc)"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
 
-echo "============================================================"
-echo " ROCK 5B MAINLINE U-BOOT BUILD"
-echo "============================================================"
+ATF_REPO="https://github.com/ARM-software/arm-trusted-firmware.git"
+ATF_REF="lts-v2.16.0"
+RKBIN_REPO="https://github.com/rockchip-linux/rkbin.git"
+RKBIN_REF="bffaab066e126037bf237bd7066e50db60af7f03" # DDR blob v1.24; rockchip doesn't tag rkbin
+UBOOT_REPO="https://source.denx.de/u-boot/u-boot.git"
+UBOOT_REF="v2026.10"
+UBOOT_DEFCONFIG="rock5b-rk3588_defconfig"
 
-echo "[SCRIPT] Cloning repositories..."
+ATF_SRC="${SOURCES_DIR}/arm-trusted-firmware"
+RKBIN_SRC="${SOURCES_DIR}/rkbin"
+UBOOT_SRC="${SOURCES_DIR}/u-boot"
 
-if [ -d "arm-trusted-firmware" ] && git -C "arm-trusted-firmware" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "arm-trusted-firmware repository already exists"
-else
-    git clone --depth 1 --branch lts-v2.16.0 https://github.com/ARM-software/arm-trusted-firmware.git
-    cd arm-trusted-firmware/
-    git submodule update --init contrib/dtc
-    cd ..
-fi
+ATF_BUILD="${BUILD_DIR}/arm-trusted-firmware"
+RKBIN_BUILD="${BUILD_DIR}/rkbin"
+UBOOT_BUILD="${BUILD_DIR}/u-boot"
 
-if [ -d "rkbin" ] && git -C "rkbin" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "rkbin repository already exists"
-else
-    git clone https://github.com/rockchip-linux/rkbin
-    cd "$WORK_DIR/rkbin/"
-    git checkout bffaab066e126037bf237bd7066e50db60af7f03 # commit where they updated ddr blob to v1.24, rockchip doesn't use tags/branches
-    cd ..
-fi
+OUT_DIR="${OUTPUT_DIR}/bootloader"
 
-if [ -d "u-boot" ] && git -C "u-boot" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    echo "u-boot repository already exists"
-else
-    git clone --depth 1 \
-        --branch v2026.10 \
-        https://source.denx.de/u-boot/u-boot.git
-fi
+ROCKCHIP_TPL="${RKBIN_SRC}/bin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.24.bin"
+BL31="${ATF_BUILD}/rk3588/release/bl31/bl31.elf"
+# Alternative to compiling TF-A: the precompiled BL31 from rockchip
+# BL31="${RKBIN_SRC}/bin/rk35/rk3588_bl31_v1.56.elf"
+LOADER_INI="RKBOOT/RK3588MINIALL.ini"
 
-echo "[SCRIPT] Configuring Rockchip DDR initialization..."
+fetch_sources() {
+    log_step "Fetching sources"
+    fetch_source arm-trusted-firmware "$ATF_REPO" "$ATF_REF"
+    git -C "$ATF_SRC" submodule update --quiet --init --depth 1 contrib/dtc
+    fetch_source rkbin "$RKBIN_REPO" "$RKBIN_REF"
+    fetch_source u-boot "$UBOOT_REPO" "$UBOOT_REF"
 
-export ROCKCHIP_TPL="$WORK_DIR/rkbin/bin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.24.bin"
+    require_file "$ROCKCHIP_TPL" "DDR initialization blob not found"
+}
 
-if [[ ! -f "$ROCKCHIP_TPL" ]]; then
-    echo "ERROR: DDR initialization blob not found!"
-    exit 1
-fi
+# USB loader used by RKDevTool / rkdeveloptool to flash the board in maskrom mode
+build_usb_loader() {
+    log_step "Creating the USB maskrom loader"
 
-echo "[SCRIPT] Creating the USB init loader..."
+    local loader_name
+    loader_name="$(sed -n 's/^PATH=//p' "${RKBIN_SRC}/${LOADER_INI}" | tr -d '\r')"
+    [[ -n "$loader_name" ]] || die "Could not read the loader file name from ${LOADER_INI}"
 
-cd "$WORK_DIR/rkbin"
-./tools/boot_merger RKBOOT/RK3588MINIALL.ini # builds the USB init loader used by RKDevTool / rkdeveloptool
-cd ..
+    # boot_merger is an x86_64 binary and resolves the paths in the .ini
+    # relative to the rkbin root, so it has to run from there
+    if ! (cd "$RKBIN_SRC" && ./tools/boot_merger "$LOADER_INI" >/dev/null); then
+        log_warn "boot_merger failed (it needs x86_64 emulation on arm64 hosts), skipping the USB loader"
+        return 0
+    fi
 
-echo "[SCRIPT] Compiling TrustedFirmware-A..."
+    mkdir -p "$RKBIN_BUILD"
+    mv -f "${RKBIN_SRC}/${loader_name}" "${RKBIN_BUILD}/${loader_name}"
+    log_ok "Created ${loader_name}"
+}
 
-cd "$WORK_DIR/arm-trusted-firmware"
+build_atf() {
+    log_step "Compiling TF-A (BL31)"
 
-unset BL31 # var must be empty! if present, make will skip the bl31 target
+    rm -rf "$ATF_BUILD"
+    # BL31 must not be set while building TF-A, otherwise make skips the bl31 target
+    env -u BL31 make -C "$ATF_SRC" --no-print-directory \
+        CROSS_COMPILE="$CROSS_COMPILE" \
+        PLAT=rk3588 \
+        BUILD_BASE="$ATF_BUILD" \
+        -j"$JOBS" \
+        bl31
 
-make realclean
+    require_file "$BL31" "BL31 ELF not found"
+    log_ok "Built ${BL31}"
+}
 
-make CROSS_COMPILE="$CROSS_COMPILE" \
-     PLAT=rk3588 \
-     bl31 \
-     -j"$JOBS"
+build_uboot() {
+    log_step "Configuring U-Boot (${UBOOT_DEFCONFIG})"
 
-export BL31="$WORK_DIR/arm-trusted-firmware/build/rk3588/release/bl31/bl31.elf"
-# alternative: instead of compiling TF-A, use precompiled BL31 from rockchip:
-# export BL31="$WORK_DIR/rkbin/bin/rk35/rk3588_bl31_v1.56.elf"
+    local -a umake=(make -C "$UBOOT_SRC" --no-print-directory O="$UBOOT_BUILD" CROSS_COMPILE="$CROSS_COMPILE")
 
-if [[ ! -f "$BL31" ]]; then
-    echo "ERROR: BL31 ELF not found!"
-    exit 1
-fi
+    "${umake[@]}" "$UBOOT_DEFCONFIG"
 
-cd ..
+    # Enable verbose logging
+    # "${UBOOT_SRC}/scripts/config" --file "${UBOOT_BUILD}/.config" --enable LOG \
+    #     --set-val LOG_MAX_LEVEL 7 --set-val LOG_DEFAULT_LEVEL 7
 
-echo "[SCRIPT] Configuring U-Boot..."
+    # Keep upstream TF-A platform parameter handling
+    # "${UBOOT_SRC}/scripts/config" --file "${UBOOT_BUILD}/.config" --disable SPL_ATF_NO_PLATFORM_PARAM
 
-cd "$WORK_DIR/u-boot"
+    "${umake[@]}" olddefconfig
 
-make rock5b-rk3588_defconfig
+    log_step "Compiling U-Boot"
+    "${umake[@]}" BL31="$BL31" ROCKCHIP_TPL="$ROCKCHIP_TPL" -j"$JOBS"
 
-# Enable verbose logging
-# ./scripts/config --enable LOG
-# ./scripts/config --set-val LOG_MAX_LEVEL 7
-# ./scripts/config --set-val LOG_DEFAULT_LEVEL 7
+    require_file "${UBOOT_BUILD}/u-boot-rockchip.bin" "U-Boot image not found"
+    require_file "${UBOOT_BUILD}/u-boot-rockchip-spi.bin" "U-Boot SPI image not found"
+}
 
-# Keep upstream TF-A platform parameter handling
-# ./scripts/config --disable SPL_ATF_NO_PLATFORM_PARAM 
+collect_artifacts() {
+    log_step "Collecting deliverables in ${OUT_DIR}"
 
-# Resolve configuration dependencies
-make olddefconfig
+    rm -rf "$OUT_DIR"
+    mkdir -p "$OUT_DIR"
 
-echo "[SCRIPT] Compiling U-Boot..."
+    cp "${UBOOT_BUILD}/u-boot-rockchip.bin" "$OUT_DIR/"
+    cp "${UBOOT_BUILD}/u-boot-rockchip-spi.bin" "$OUT_DIR/"
+    # cp "${UBOOT_BUILD}/idbloader.img" "${UBOOT_BUILD}/u-boot.itb" "$OUT_DIR/"
+    if compgen -G "${RKBIN_BUILD}/*.bin" >/dev/null; then
+        cp "${RKBIN_BUILD}"/*.bin "$OUT_DIR/"
+    fi
+}
 
-make CROSS_COMPILE="$CROSS_COMPILE" -j"$JOBS"
+main() {
+    log_banner "ROCK 5B - MAINLINE U-BOOT BUILD"
 
-# Extract generated artifacts
+    require_cmds git make "${CROSS_COMPILE}gcc"
 
-if [ -d "$WORK_DIR/output" ]; then
-    rm -f "$WORK_DIR/output"/*
-else
-    mkdir "$WORK_DIR/output"
-fi
+    fetch_sources
+    build_usb_loader
+    build_atf
+    build_uboot
+    collect_artifacts
 
-cp "$WORK_DIR/rkbin"/rk3588_loader_v* "$WORK_DIR/output/"
-# cp "$WORK_DIR/u-boot/idbloader.img" "$WORK_DIR/output/"
-# cp "$WORK_DIR/u-boot/u-boot.itb" "$WORK_DIR/output/"
-# cp "$WORK_DIR/u-boot/idbloader-spi.img" "$WORK_DIR/output/"
-cp "$WORK_DIR/u-boot/u-boot-rockchip.bin" "$WORK_DIR/output/"
-cp "$WORK_DIR/u-boot/u-boot-rockchip-spi.bin" "$WORK_DIR/output/"
+    log_banner "U-BOOT BUILD COMPLETE"
+    log_info "Generated files:"
+    ls -lh "$OUT_DIR"
+}
 
-echo ""
-echo "============================================================"
-echo " U-BOOT BUILD COMPLETE"
-echo "============================================================"
-
-echo ""
-echo "Generated files:"
-
-ls -lh "$WORK_DIR/output"
+main "$@"
 
 ####### WRITING TO MEDIA #######
-# write to sdcard 
+# The Debian image built by build-debian.sh already contains u-boot-rockchip.bin.
+#
+# write to sdcard / emmc
 # sudo dd if=u-boot-rockchip.bin of=/dev/mmcblk1 bs=32k seek=1 conv=fsync
-# sync
 #
 # erase spi:
-# sudo flash_erase /dev/mtd0 0 16
+# sudo flash_erase /dev/mtd0 0 0
 # write to spi
 # sudo flashcp -v -p u-boot-rockchip-spi.bin /dev/mtd0

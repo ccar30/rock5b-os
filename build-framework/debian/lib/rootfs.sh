@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# ============================================================
+# Root filesystem functions for build-debian.sh (sourced).
+# ============================================================
+
+DEBIAN_DIR="${FRAMEWORK_DIR}/debian"
+DEBIAN_KEYRING="/usr/share/keyrings/debian-archive-keyring.gpg"
+
+# Prints the packages of the given list files as a comma separated list
+read_package_list() {
+    sed -e 's/#.*//' "$@" | tr -s '[:space:]' '\n' | sed '/^$/d' | sort -u | paste -sd, -
+}
+
+package_lists() {
+    local lists=("${DEBIAN_DIR}/packages/base.list" "${DEBIAN_DIR}/packages/firmware.list" "${DEBIAN_DIR}/packages/desktop.list")
+    case "$DESKTOP_PROFILE" in
+        minimal) ;;
+        full) lists+=("${DEBIAN_DIR}/packages/desktop-full.list") ;;
+        *) die "Unsupported DESKTOP_PROFILE='${DESKTOP_PROFILE}' (use 'minimal' or 'full')" ;;
+    esac
+    printf '%s\n' "${lists[@]}"
+}
+
+# build_rootfs <rootfs-dir>
+build_rootfs() {
+    local rootfs=$1
+    local -a lists hooks=() dpkg_opts=()
+    mapfile -t lists < <(package_lists)
+
+    log_step "Building Debian ${DEBIAN_SUITE} (arm64) + KDE Plasma root filesystem (${DESKTOP_PROFILE} profile)"
+
+    if [[ "$DESKTOP_PROFILE" == "minimal" ]]; then
+        # Must be in place before apt resolves the package set
+        hooks+=(--setup-hook="mkdir -p \"\$1/etc/apt/preferences.d\" && cp '${DEBIAN_DIR}/apt/rock5b-blocklist.pref' \"\$1/etc/apt/preferences.d/\"")
+    fi
+    if [[ "$EXCLUDE_DOCS" == "true" ]]; then
+        # mmdebstrap keeps these in /etc/dpkg/dpkg.cfg.d/99mmdebstrap on the image
+        dpkg_opts+=(
+            --dpkgopt='path-exclude=/usr/share/doc/*'
+            --dpkgopt='path-include=/usr/share/doc/*/copyright'
+            --dpkgopt='path-exclude=/usr/share/man/*'
+            --dpkgopt='path-exclude=/usr/share/info/*'
+        )
+    fi
+    hooks+=(--customize-hook="bash '${DEBIAN_DIR}/hooks/customize.sh' \"\$1\"")
+
+    # Read by the customize hook
+    export DEFAULT_USER DEFAULT_PASS LOCALE TIMEZONE KEYBOARD_LAYOUT WIFI_COUNTRY AUTOLOGIN
+
+    mkdir -p "$rootfs"
+    mmdebstrap \
+        --mode=root \
+        --variant=important \
+        --architectures=arm64 \
+        --keyring="$DEBIAN_KEYRING" \
+        --aptopt='APT::Install-Recommends "true"' \
+        --aptopt='Acquire::Retries "3"' \
+        --include="$(read_package_list "${lists[@]}")" \
+        "${dpkg_opts[@]}" \
+        "${hooks[@]}" \
+        "$DEBIAN_SUITE" \
+        "$rootfs" \
+        "deb ${DEBIAN_MIRROR} ${DEBIAN_SUITE} ${DEBIAN_COMPONENTS}" \
+        "deb ${DEBIAN_MIRROR} ${DEBIAN_SUITE}-updates ${DEBIAN_COMPONENTS}" \
+        "deb ${DEBIAN_SECURITY_MIRROR} ${DEBIAN_SUITE}-security ${DEBIAN_COMPONENTS}"
+
+    log_ok "Root filesystem created"
+}
+
+# install_kernel_modules <rootfs-dir> <kernel-output-dir> <kernel-release>
+install_kernel_modules() {
+    local rootfs=$1 kernel_dir=$2 release=$3
+    log_step "Installing kernel ${release} modules"
+    mkdir -p "${rootfs}/usr/lib/modules"
+    rsync -a --delete --chown=0:0 "${kernel_dir}/modules/${release}/" "${rootfs}/usr/lib/modules/${release}/"
+}
+
+# finalize_rootfs <rootfs-dir> <root-partuuid> <boot-partuuid>
+# Settings that must survive mmdebstrap's own cleanup, applied once it's done.
+finalize_rootfs() {
+    local rootfs=$1 root_partuuid=$2 boot_partuuid=$3
+    log_step "Finalizing root filesystem"
+
+    log_info "Hostname: ${IMAGE_HOSTNAME}"
+    echo "$IMAGE_HOSTNAME" > "${rootfs}/etc/hostname"
+    cat > "${rootfs}/etc/hosts" <<EOF
+127.0.0.1   localhost
+127.0.1.1   ${IMAGE_HOSTNAME}
+::1         localhost ip6-localhost ip6-loopback
+ff02::1     ip6-allnodes
+ff02::2     ip6-allrouters
+EOF
+
+    # NetworkManager writes resolv.conf itself; don't ship the build host's
+    rm -f "${rootfs}/etc/resolv.conf"
+
+    log_info "APT sources (deb822)"
+    rm -f "${rootfs}/etc/apt/sources.list"
+    cat > "${rootfs}/etc/apt/sources.list.d/debian.sources" <<EOF
+Types: deb
+URIs: ${DEBIAN_MIRROR}
+Suites: ${DEBIAN_SUITE} ${DEBIAN_SUITE}-updates
+Components: ${DEBIAN_COMPONENTS}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: ${DEBIAN_SECURITY_MIRROR}
+Suites: ${DEBIAN_SUITE}-security
+Components: ${DEBIAN_COMPONENTS}
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+
+    log_info "fstab"
+    cat > "${rootfs}/etc/fstab" <<EOF
+# <file system>  <mount point>  <type>  <options>  <dump>  <pass>
+PARTUUID=${root_partuuid}  /      ext4  defaults,noatime              0  1
+PARTUUID=${boot_partuuid}  /boot  vfat  defaults,noatime,umask=0022   0  2
+EOF
+
+    # Per-machine identity is generated on first boot
+    log_info "Removing machine-id and SSH host keys (regenerated on first boot)"
+    : > "${rootfs}/etc/machine-id"
+    rm -f "${rootfs}"/etc/ssh/ssh_host_*
+}
+
+# verify_rootfs <rootfs-dir> <kernel-release>
+verify_rootfs() {
+    local rootfs=$1 release=$2 path errors=0
+    log_step "Verifying root filesystem"
+
+    [[ "$(stat -c '%u %A' "${rootfs}/usr/bin/sudo")" == 0\ -rws* ]] \
+        || { log_error "/usr/bin/sudo is not setuid root, file ownership is broken"; errors=$((errors + 1)); }
+
+    for path in \
+        usr/bin/kwin_wayland \
+        usr/bin/sddm \
+        usr/share/wayland-sessions/plasma.desktop \
+        usr/sbin/NetworkManager \
+        usr/bin/growpart \
+        "usr/lib/modules/${release}/modules.dep" \
+        usr/lib/firmware/regulatory.db; do
+        # -L too: alternatives are absolute symlinks that only resolve on the target
+        [[ -e "${rootfs}/${path}" || -L "${rootfs}/${path}" ]] || { log_error "Missing /${path}"; errors=$((errors + 1)); }
+    done
+
+    # Warn only: the system boots without these, but the GPU / Ethernet won't work fully
+    for path in \
+        usr/lib/firmware/arm/mali/arch10.8/mali_csffw.bin \
+        usr/lib/firmware/rtl_nic/rtl8125b-2.fw; do
+        [[ -e "${rootfs}/${path}" || -L "${rootfs}/${path}" ]] || log_warn "Missing firmware /${path}"
+    done
+
+    (( errors == 0 )) || die "Root filesystem verification failed (${errors} errors)"
+    log_ok "Root filesystem looks good ($(du -sh "$rootfs" | cut -f1))"
+}
