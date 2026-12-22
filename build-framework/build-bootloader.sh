@@ -25,7 +25,7 @@ UBOOT_BUILD="${BUILD_DIR}/u-boot"
 
 OUT_DIR="${OUTPUT_DIR}/bootloader"
 
-ROCKCHIP_TPL="${RKBIN_SRC}/bin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.24.bin"
+ROCKCHIP_TPL="${RKBIN_SRC}/bin/rk35/rk3588_ddr_lp4_2112MHz_lp5_2400MHz_v1.24.bin" # can be found in the commit referenced by $RKBIN_REF
 BL31="${ATF_BUILD}/rk3588/release/bl31/bl31.elf"
 # Alternative to compiling TF-A: the precompiled BL31 from rockchip
 # BL31="${RKBIN_SRC}/bin/rk35/rk3588_bl31_v1.56.elf"

@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * DT-overlay for Broadcom based SDIO Wi-Fi + UART Bluetooth modules in the
+ * M.2 E-key slot of the ROCK 5B, like the Radxa A2 (AP6256: BCM43456 +
+ * BCM4345C5) and A3 (AP6398S: BCM4359 + BCM4359C0).
+ *
+ * Mainline enables the SDIO controller and uart6 for the slot, but without
+ * the power sequencing these modules need: WL_REG_ON / BT_REG_ON GPIOs and
+ * the 32.768kHz sleep clock from the RTC. Pins as in Radxa's vendor device
+ * tree, which also has them unconditionally.
+ *
+ * Safe to load with PCIe/USB modules (Radxa A8, Intel, ...) or an empty
+ * slot: the SDIO controller then finds no card, and the Bluetooth device
+ * fails its setup, so it is never announced to bluetoothd.
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/pinctrl/rockchip.h>
+
+&{/} {
+	sdio_pwrseq: sdio-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		clocks = <&hym8563>;
+		clock-names = "ext_clock";
+		pinctrl-names = "default";
+		pinctrl-0 = <&wifi_reg_on>;
+		post-power-on-delay-ms = <200>;
+		reset-gpios = <&gpio0 RK_PC4 GPIO_ACTIVE_LOW>;
+	};
+};
+
+&sdio {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	mmc-pwrseq = <&sdio_pwrseq>;
+
+	wifi@1 {
+		/* brcmfmac identifies the chip itself and loads the matching firmware */
+		compatible = "brcm,bcm4329-fmac";
+		reg = <1>;
+	};
+};
+
+&uart6 {
+	bluetooth {
+		/* btbcm picks the firmware patch from the chip version (BCM4345C5, BCM4359C0, ...) */
+		compatible = "brcm,bcm4345c5";
+		clocks = <&hym8563>;
+		clock-names = "lpo";
+		max-speed = <1500000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&bt_reg_on>;
+		shutdown-gpios = <&gpio3 RK_PA6 GPIO_ACTIVE_HIGH>;
+		vbat-supply = <&vcc3v3_pcie2x1l0>;
+		vddio-supply = <&vcc_1v8_s3>;
+	};
+};
+
+&pinctrl {
+	m2-sdio {
+		wifi_reg_on: wifi-reg-on {
+			rockchip,pins = <0 RK_PC4 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+
+		bt_reg_on: bt-reg-on {
+			rockchip,pins = <3 RK_PA6 RK_FUNC_GPIO &pcfg_pull_none>;
+		};
+	};
+};

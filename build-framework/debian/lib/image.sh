@@ -5,7 +5,7 @@
 # Layout:
 #   0      - 32KiB   GPT
 #   32KiB  - 16MiB   U-Boot (u-boot-rockchip.bin, raw at sector 64)
-#   16MiB  - ...     p1: FAT32 /boot (kernel, device tree, extlinux.conf)
+#   16MiB  - ...     p1: FAT32 /boot (kernel, device tree + overlays, extlinux.conf)
 #   ...    - ...     p2: ext4 / (sized to its content + ROOT_HEADROOM_MB,
 #                        grown to fill the media on first boot)
 #   last 1MiB        backup GPT
@@ -62,35 +62,53 @@ make_root_partition() {
     log_ok "Root filesystem image: ${ROOT_PART_MB} MiB ($(( $(ext4_field "$img" "Free blocks") * block_size / MIB )) MiB free)"
 }
 
-# make_boot_partition <image-file> <kernel-image> <dtb> <root-partuuid>
+# make_boot_partition <image-file> <kernel-image> <dtb> <overlays-dir> <root-partuuid>
 make_boot_partition() {
-    local img=$1 kernel=$2 dtb=$3 root_partuuid=$4
-    local dtb_name extlinux
+    local img=$1 kernel=$2 dtb=$3 overlays_dir=$4 root_partuuid=$5
+    local dtb_name extlinux cmdline overlay fdtoverlays=""
     dtb_name="$(basename "$dtb")"
     extlinux="$(dirname "$img")/extlinux.conf"
 
     log_step "Creating FAT32 boot partition image (${BOOT_SIZE_MB} MiB)"
 
-    # ttyS2 is the debug UART; the last console= gets the kernel messages and emergency shell
-    cat > "$extlinux" <<EOF
-DEFAULT debian
-TIMEOUT 20
+    for overlay in $DTB_OVERLAYS; do
+        require_file "${overlays_dir}/${overlay}" "Device tree overlay not found, run build-kernel.sh again"
+        fdtoverlays+=" /dtbs/overlays/${overlay}"
+        log_info "Device tree overlay: ${overlay}"
+    done
 
-LABEL debian
-    MENU LABEL Debian GNU/Linux ${DEBIAN_SUITE} (KDE Plasma)
-    LINUX /Image
-    FDT /dtbs/${dtb_name}
-    APPEND root=PARTUUID=${root_partuuid} rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty1 ${KERNEL_CMDLINE_EXTRA}
-EOF
+    # ttyS2 is the debug UART; the last console= gets the kernel messages and emergency shell
+    cmdline="root=PARTUUID=${root_partuuid} rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty1"
+    if [[ "$BOOT_SPLASH" == "true" ]]; then
+        cmdline+=" quiet splash plymouth.ignore-serial-consoles"
+    fi
+    cmdline+=" ${KERNEL_CMDLINE_EXTRA}"
+
+    {
+        echo "# Device tree overlays (FDTOVERLAYS, space separated) are in /dtbs/overlays."
+        echo "# Remove \"quiet splash\" from APPEND to see all boot messages."
+        echo "DEFAULT debian"
+        echo "TIMEOUT 20"
+        echo
+        echo "LABEL debian"
+        echo "    MENU LABEL Debian GNU/Linux ${DEBIAN_SUITE} (GNOME)"
+        echo "    LINUX /Image"
+        echo "    FDT /dtbs/${dtb_name}"
+        [[ -z "$fdtoverlays" ]] || echo "    FDTOVERLAYS${fdtoverlays}"
+        echo "    APPEND ${cmdline% }"
+    } > "$extlinux"
 
     rm -f "$img"
     truncate -s "${BOOT_SIZE_MB}M" "$img"
     mkfs.vfat -F 32 -n BOOT "$img" >/dev/null
 
     export MTOOLS_SKIP_CHECK=1
-    mmd -i "$img" ::/extlinux ::/dtbs
+    mmd -i "$img" ::/extlinux ::/dtbs ::/dtbs/overlays
     mcopy -i "$img" "$kernel" ::/Image
     mcopy -i "$img" "$dtb" "::/dtbs/${dtb_name}"
+    if compgen -G "${overlays_dir}/*.dtbo" >/dev/null; then
+        mcopy -i "$img" "${overlays_dir}"/*.dtbo ::/dtbs/overlays/
+    fi
     mcopy -i "$img" "$extlinux" ::/extlinux/extlinux.conf
 
     log_ok "Boot partition image created"

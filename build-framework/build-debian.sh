@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# ROCK 5B - Debian + KDE Plasma (Wayland) image
+# ROCK 5B - Debian + GNOME (Wayland) image
 # Builds a bootable SD card / eMMC / NVMe image from the outputs of
 # build-bootloader.sh and build-kernel.sh.
 #
@@ -17,9 +17,10 @@ source "${FRAMEWORK_DIR}/debian/lib/image.sh"
 KERNEL_OUT="${OUTPUT_DIR}/linux"
 KERNEL_IMAGE="${KERNEL_OUT}/Image"
 KERNEL_DTB="${KERNEL_OUT}/dtbs/${BOARD_DTB}"
+KERNEL_OVERLAYS="${KERNEL_OUT}/dtbs/overlays"
 UBOOT_BIN="${OUTPUT_DIR}/bootloader/u-boot-rockchip.bin"
 IMAGE_DIR="${OUTPUT_DIR}/debian"
-IMAGE_FILE="${IMAGE_DIR}/rock5b-debian-${DEBIAN_SUITE}-kde.img"
+IMAGE_FILE="${IMAGE_DIR}/rock5b-debian-${DEBIAN_SUITE}-gnome.img"
 
 WORK_DIR=""
 
@@ -37,7 +38,7 @@ check_prerequisites() {
     log_step "Checking prerequisites"
 
     require_root
-    require_cmds mmdebstrap rsync mkfs.ext4 e2fsck dumpe2fs mkfs.vfat mmd mcopy sgdisk uuidgen findmnt
+    require_cmds mmdebstrap rsync curl git mkfs.ext4 e2fsck dumpe2fs mkfs.vfat mmd mcopy sgdisk uuidgen findmnt
 
     if [[ "$(uname -m)" != "aarch64" && ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]]; then
         die "Building on $(uname -m) needs a qemu-aarch64 binfmt handler on the Docker host (e.g. docker run --privileged --rm tonistiigi/binfmt --install arm64)"
@@ -61,7 +62,7 @@ check_prerequisites() {
 }
 
 main() {
-    log_banner "ROCK 5B - DEBIAN ${DEBIAN_SUITE^^} + KDE PLASMA IMAGE BUILD"
+    log_banner "ROCK 5B - DEBIAN ${DEBIAN_SUITE^^} + GNOME IMAGE BUILD"
 
     check_prerequisites
 
@@ -81,11 +82,12 @@ main() {
 
     build_rootfs "$rootfs"
     install_kernel_modules "$rootfs" "$KERNEL_OUT" "$KERNEL_RELEASE"
+    install_extra_firmware "$rootfs"
     finalize_rootfs "$rootfs" "$root_partuuid" "$boot_partuuid"
     verify_rootfs "$rootfs" "$KERNEL_RELEASE"
 
     make_root_partition "$rootfs" "$root_img"
-    make_boot_partition "$boot_img" "$KERNEL_IMAGE" "$KERNEL_DTB" "$root_partuuid"
+    make_boot_partition "$boot_img" "$KERNEL_IMAGE" "$KERNEL_DTB" "$KERNEL_OVERLAYS" "$root_partuuid"
     rm -rf "$IMAGE_DIR"
     assemble_image "$IMAGE_FILE" "$boot_img" "$root_img" "$boot_partuuid" "$root_partuuid" "$UBOOT_BIN"
 

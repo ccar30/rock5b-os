@@ -67,33 +67,39 @@ create_user() {
     in_chroot passwd --lock root >/dev/null
 }
 
-configure_sddm() {
-    if ! in_chroot getent passwd sddm >/dev/null; then
-        log_warn "sddm is not installed, skipping display manager configuration"
+configure_gdm() {
+    if [[ ! -d "${ROOTFS}/etc/gdm3" ]]; then
+        log_warn "gdm3 is not installed, skipping display manager configuration"
         return 0
     fi
 
-    log_info "Configuring SDDM (Wayland greeter, Plasma Wayland session)"
+    # GDM starts the Wayland session by default; this only keeps it from
+    # falling back to Xorg and sets up automatic login
+    log_info "Configuring GDM (Wayland)"
+    local autologin="false"
+    [[ "$AUTOLOGIN" == "true" ]] && autologin="true"
+    cat > "${ROOTFS}/etc/gdm3/daemon.conf" <<EOF
+# Written by build-debian.sh (debian/hooks/customize.sh)
+[daemon]
+WaylandEnable=true
+AutomaticLoginEnable=${autologin}
+AutomaticLogin=${DEFAULT_USER}
 
-    # Preselect the Plasma Wayland session and the default user in the greeter
-    local sddm_home
-    sddm_home="$(in_chroot getent passwd sddm | cut -d: -f6)"
-    mkdir -p "${ROOTFS}${sddm_home}"
-    cat > "${ROOTFS}${sddm_home}/state.conf" <<EOF
-[Last]
-Session=/usr/share/wayland-sessions/plasma.desktop
-User=${DEFAULT_USER}
-EOF
-    in_chroot chown -R sddm:sddm "$sddm_home"
+[security]
 
-    if [[ "$AUTOLOGIN" == "true" ]]; then
-        log_info "Enabling automatic login for ${DEFAULT_USER}"
-        cat > "${ROOTFS}/etc/sddm.conf.d/20-autologin.conf" <<EOF
-[Autologin]
-User=${DEFAULT_USER}
-Session=plasma
+[xdmcp]
+
+[chooser]
+
+[debug]
 EOF
-    fi
+    [[ "$autologin" == "false" ]] || log_info "Enabling automatic login for ${DEFAULT_USER}"
+}
+
+configure_splash() {
+    [[ -x "${ROOTFS}/usr/sbin/plymouth-set-default-theme" ]] || return 0
+    # The theme from desktop-base (Debian's artwork); no initramfs to rebuild
+    log_info "Boot splash theme: $(in_chroot plymouth-set-default-theme)"
 }
 
 configure_wifi() {
@@ -113,7 +119,8 @@ main() {
     install_overlay
     configure_locale
     create_user
-    configure_sddm
+    configure_gdm
+    configure_splash
     configure_wifi
     enable_services
 }

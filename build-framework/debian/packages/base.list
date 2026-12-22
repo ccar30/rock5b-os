@@ -16,6 +16,9 @@ tzdata
 keyboard-configuration
 console-setup
 
+# security: AppArmor profiles (Debian's default LSM, also used by Docker)
+apparmor
+
 # administration
 sudo
 ca-certificates

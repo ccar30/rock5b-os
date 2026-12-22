@@ -1,3 +1,3 @@
-# Added on top of desktop.list when DESKTOP_PROFILE=full: the same KDE
+# Added on top of desktop.list when DESKTOP_PROFILE=full: the same GNOME
 # desktop the Debian installer gives you (LibreOffice, games, ...).
-task-kde-desktop
+task-gnome-desktop

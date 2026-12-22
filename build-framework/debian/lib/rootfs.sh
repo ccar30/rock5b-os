@@ -27,7 +27,7 @@ build_rootfs() {
     local -a lists hooks=() dpkg_opts=()
     mapfile -t lists < <(package_lists)
 
-    log_step "Building Debian ${DEBIAN_SUITE} (arm64) + KDE Plasma root filesystem (${DESKTOP_PROFILE} profile)"
+    log_step "Building Debian ${DEBIAN_SUITE} (arm64) + GNOME root filesystem (${DESKTOP_PROFILE} profile)"
 
     if [[ "$DESKTOP_PROFILE" == "minimal" ]]; then
         # Must be in place before apt resolves the package set
@@ -73,6 +73,41 @@ install_kernel_modules() {
     log_step "Installing kernel ${release} modules"
     mkdir -p "${rootfs}/usr/lib/modules"
     rsync -a --delete --chown=0:0 "${kernel_dir}/modules/${release}/" "${rootfs}/usr/lib/modules/${release}/"
+}
+
+# Firmware that Debian doesn't package: Radxa A2 (AP6256) and A3 (AP6398S)
+# Wi-Fi + Bluetooth, from Radxa's rkwifibt repository at a fixed commit.
+# Entries: <path in rkwifibt> <git blob sha1> <name under /usr/lib/firmware/updates>
+RKWIFIBT_URL="https://raw.githubusercontent.com/radxa/rkwifibt"
+RKWIFIBT_REF="c020662eddfc2a588f1fb969c58fe2b958c795e3"
+RKWIFIBT_FILES=(
+    "firmware/broadcom/AP6256/wifi/fw_bcm43456c5_ag.bin 23b750fcfb0daf62d230ac25d091fe75b04b928f brcm/brcmfmac43456-sdio.bin"
+    "firmware/broadcom/AP6256/wifi/nvram_ap6256.txt a61242b133c0b9be7b724043a073e1c50e9569c8 brcm/brcmfmac43456-sdio.txt"
+    "firmware/broadcom/AP6256/bt/BCM4345C5.hcd cd87646faf267c570e4e90290c2e0baf8cec1827 brcm/BCM4345C5.hcd"
+    "firmware/broadcom/AP6398S/wifi/fw_bcm4359c0_ag.bin 70c8c7ba7c1f78f38ada982281d7a7060c16e410 brcm/brcmfmac4359-sdio.bin"
+    "firmware/broadcom/AP6398S/wifi/nvram_ap6398s.txt b69fe56db7d7b559c7e2c794ae08f623ec4e123a brcm/brcmfmac4359-sdio.txt"
+    "firmware/broadcom/AP6398S/bt/BCM4359C0.hcd 5dad3e7bbac96f836cd131e9ba500af6de640546 brcm/BCM4359C0.hcd"
+)
+
+# install_extra_firmware <rootfs-dir>
+install_extra_firmware() {
+    local rootfs=$1 entry src sha dest cached
+    local cache="${SOURCES_DIR}/rkwifibt-${RKWIFIBT_REF:0:12}"
+    log_step "Installing Radxa A2 / A3 (AP6256 / AP6398S) Wi-Fi/Bluetooth firmware"
+
+    for entry in "${RKWIFIBT_FILES[@]}"; do
+        read -r src sha dest <<< "$entry"
+        cached="${cache}/${src}"
+        if [[ ! -f "$cached" ]]; then
+            log_info "Downloading ${src}"
+            mkdir -p "$(dirname "$cached")"
+            curl -fsSL --retry 3 -o "${cached}.part" "${RKWIFIBT_URL}/${RKWIFIBT_REF}/${src}"
+            mv "${cached}.part" "$cached"
+        fi
+        [[ "$(git hash-object "$cached")" == "$sha" ]] || die "Checksum mismatch for ${cached}, delete it and run again"
+        install -D -m 0644 "$cached" "${rootfs}/usr/lib/firmware/updates/${dest}"
+        log_info "Installed /usr/lib/firmware/updates/${dest}"
+    done
 }
 
 # finalize_rootfs <rootfs-dir> <root-partuuid> <boot-partuuid>
@@ -132,9 +167,10 @@ verify_rootfs() {
         || { log_error "/usr/bin/sudo is not setuid root, file ownership is broken"; errors=$((errors + 1)); }
 
     for path in \
-        usr/bin/kwin_wayland \
-        usr/bin/sddm \
-        usr/share/wayland-sessions/plasma.desktop \
+        usr/bin/gnome-shell \
+        usr/sbin/gdm3 \
+        usr/share/wayland-sessions/gnome.desktop \
+        usr/sbin/plymouthd \
         usr/sbin/NetworkManager \
         usr/bin/growpart \
         "usr/lib/modules/${release}/modules.dep" \
@@ -146,7 +182,9 @@ verify_rootfs() {
     # Warn only: the system boots without these, but the GPU / Ethernet won't work fully
     for path in \
         usr/lib/firmware/arm/mali/arch10.8/mali_csffw.bin \
-        usr/lib/firmware/rtl_nic/rtl8125b-2.fw; do
+        usr/lib/firmware/rtl_nic/rtl8125b-2.fw \
+        usr/lib/firmware/rtw89/rtw8852b_fw.bin \
+        usr/lib/firmware/updates/brcm/brcmfmac43456-sdio.bin; do
         [[ -e "${rootfs}/${path}" || -L "${rootfs}/${path}" ]] || log_warn "Missing firmware /${path}"
     done
 

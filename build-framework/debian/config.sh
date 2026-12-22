@@ -12,8 +12,8 @@ DEBIAN_MIRROR="${DEBIAN_MIRROR:-http://deb.debian.org/debian}"
 DEBIAN_SECURITY_MIRROR="${DEBIAN_SECURITY_MIRROR:-http://security.debian.org/debian-security}"
 DEBIAN_COMPONENTS="${DEBIAN_COMPONENTS:-main contrib non-free non-free-firmware}"
 
-# "minimal" = Plasma desktop + a curated set of applications (smaller image)
-# "full"    = the same plus task-kde-desktop, like the Debian installer
+# "minimal" = GNOME (gnome-core) + Firefox (smaller image)
+# "full"    = the same plus task-gnome-desktop, like the Debian installer
 DESKTOP_PROFILE="${DESKTOP_PROFILE:-minimal}"
 # Leave out /usr/share/doc (except copyright files), man and info pages,
 # also for packages installed later on the device
@@ -29,11 +29,18 @@ TIMEZONE="${TIMEZONE:-${TZ:-Etc/UTC}}"
 KEYBOARD_LAYOUT="${KEYBOARD_LAYOUT:-us}"
 # Two-letter regulatory domain for Wi-Fi (e.g. NL). Empty = kernel default.
 WIFI_COUNTRY="${WIFI_COUNTRY:-}"
-# Log in to Plasma automatically as DEFAULT_USER
+# Log in to GNOME automatically as DEFAULT_USER
 AUTOLOGIN="${AUTOLOGIN:-false}"
 
 # ---- Boot ----
 BOARD_DTB="${BOARD_DTB:-rk3588-rock-5b.dtb}"
+# Device tree overlays applied by U-Boot (space separated, from
+# output/linux/dtbs/overlays). rock5b-m2-sdio powers SDIO Wi-Fi/Bluetooth
+# modules (Radxa A2, A3) in the M.2 slot; harmless for PCIe/USB modules.
+DTB_OVERLAYS="${DTB_OVERLAYS-rock5b-m2-sdio.dtbo}"
+# Graphical boot splash (Plymouth) and a quiet kernel. Set to false to see
+# all boot messages on HDMI and the serial console.
+BOOT_SPLASH="${BOOT_SPLASH:-true}"
 KERNEL_CMDLINE_EXTRA="${KERNEL_CMDLINE_EXTRA:-}"
 
 # ---- Image layout ----
