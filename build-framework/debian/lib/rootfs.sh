@@ -188,6 +188,15 @@ verify_rootfs() {
         [[ -e "${rootfs}/${path}" || -L "${rootfs}/${path}" ]] || log_warn "Missing firmware /${path}"
     done
 
+    # Warn only: these have no use on this board, and getting them means a
+    # package list or blocklist change made apt resolve something unexpected
+    # (blocking vdpau-driver-all once pulled in the NVIDIA driver, DKMS and GCC)
+    local unexpected
+    unexpected="$(chroot "$rootfs" dpkg-query -W -f '${Package}\n' \
+        | { grep -E '^(nvidia-|libnvidia-|dkms$|linux-headers-|gcc-[0-9]+$|g\+\+-[0-9]+$|build-essential$)' || true; } \
+        | paste -sd' ' -)"
+    [[ -z "$unexpected" ]] || log_warn "Unexpected packages installed: ${unexpected}"
+
     (( errors == 0 )) || die "Root filesystem verification failed (${errors} errors)"
     log_ok "Root filesystem looks good ($(du -sh "$rootfs" | cut -f1))"
 }

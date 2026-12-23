@@ -33,6 +33,7 @@ LOADER_INI="RKBOOT/RK3588MINIALL.ini"
 
 fetch_sources() {
     log_step "Fetching sources"
+    check_work_dirs
     fetch_source arm-trusted-firmware "$ATF_REPO" "$ATF_REF"
     git -C "$ATF_SRC" submodule update --quiet --init --depth 1 contrib/dtc
     fetch_source rkbin "$RKBIN_REPO" "$RKBIN_REF"

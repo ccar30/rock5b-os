@@ -40,7 +40,7 @@ BOARD_DTB="${BOARD_DTB:-rk3588-rock-5b.dtb}"
 DTB_OVERLAYS="${DTB_OVERLAYS-rock5b-m2-sdio.dtbo}"
 # Graphical boot splash (Plymouth) and a quiet kernel. Set to false to see
 # all boot messages on HDMI and the serial console.
-BOOT_SPLASH="${BOOT_SPLASH:-true}"
+BOOT_SPLASH="${BOOT_SPLASH:-false}"
 KERNEL_CMDLINE_EXTRA="${KERNEL_CMDLINE_EXTRA:-}"
 
 # ---- Image layout ----

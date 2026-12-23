@@ -24,6 +24,8 @@ install_overlay() {
     log_info "Installing configuration files from debian/overlay"
     rsync -a --chown=0:0 "${OVERLAY_DIR}/" "${ROOTFS}/"
     chmod 0755 "${ROOTFS}/usr/local/sbin/rock5b-firstboot"
+    # Schema overrides from the overlay only take effect once compiled
+    in_chroot glib-compile-schemas /usr/share/glib-2.0/schemas
 }
 
 configure_locale() {

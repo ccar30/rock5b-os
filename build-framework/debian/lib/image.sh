@@ -81,6 +81,10 @@ make_boot_partition() {
     cmdline="root=PARTUUID=${root_partuuid} rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty1"
     if [[ "$BOOT_SPLASH" == "true" ]]; then
         cmdline+=" quiet splash plymouth.ignore-serial-consoles"
+    else
+        # Plymouth would otherwise run in text mode and replay the whole kernel
+        # log on every console, the serial one included
+        cmdline+=" plymouth.enable=0"
     fi
     cmdline+=" ${KERNEL_CMDLINE_EXTRA}"
 

@@ -1,0 +1,6 @@
+# Don't suspend on inactivity, neither in the GNOME session nor at the GDM
+# login screen (suspend is disabled, see /etc/systemd/sleep.conf.d/).
+# Screen blanking still happens.
+[org.gnome.settings-daemon.plugins.power]
+sleep-inactive-ac-type='nothing'
+sleep-inactive-battery-type='nothing'

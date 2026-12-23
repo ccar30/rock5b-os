@@ -64,6 +64,19 @@ require_cmds() {
     done
 }
 
+# Dies if $1 is on a case-insensitive filesystem (macOS bind mounts): the
+# kernel and U-Boot trees have files whose names differ only in case
+require_case_sensitive() {
+    local dir=$1 probe
+    mkdir -p "$dir"
+    probe="$(mktemp "${dir}/.case-probe.XXXXXX")"
+    if [[ -e "${dir}/$(basename "${probe^^}")" ]]; then
+        rm -f "$probe"
+        die "${dir} is on a case-insensitive filesystem, source trees would get corrupted. Use the Docker volumes from create-container.sh."
+    fi
+    rm -f "$probe"
+}
+
 require_file() {
     [[ -f "$1" ]] || die "${2:-Required file not found}: $1"
 }
@@ -81,6 +94,12 @@ is_git_checkout() {
     [[ "$(cd "$top" && pwd -P)" == "$(cd "$dir" && pwd -P)" ]]
 }
 
+# Both checked once per script: every build fetches sources and builds out of tree
+check_work_dirs() {
+    require_case_sensitive "$SOURCES_DIR"
+    require_case_sensitive "$BUILD_DIR"
+}
+
 # fetch_source <name> <url> <ref>
 # Clones <url> into sources/<name> at <ref> (a branch, tag or full commit
 # hash), shallowly. An existing checkout is reused as-is.
@@ -96,7 +115,6 @@ fetch_source() {
     [[ ! -e "$dir" ]] || die "${dir} exists but is not a git checkout, remove it and run again"
 
     log_info "Cloning ${name} (${ref}) from ${url}"
-    mkdir -p "$SOURCES_DIR"
     if [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then
         git init --quiet "$dir"
         git -C "$dir" remote add origin "$url"

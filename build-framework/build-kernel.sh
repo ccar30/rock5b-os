@@ -69,13 +69,7 @@ configure_kernel() {
 
 build_kernel() {
     log_step "Compiling kernel, device trees and modules"
-    make -C "$KERNEL_SRC" --no-print-directory \
-        O="$KERNEL_BUILD" \
-        ARCH=arm64 \
-        CROSS_COMPILE="$CROSS_COMPILE" \
-        "$@" \
-        -j"$JOBS" \
-        Image dtbs modules
+    kmake -j"$JOBS" Image dtbs modules
     log_ok "Compilation finished"
 }
 
@@ -139,6 +133,7 @@ main() {
 
     require_cmds git make cpp fdtoverlay "${CROSS_COMPILE}gcc"
     require_file "$CONFIG_FRAGMENT" "Kernel config fragment not found"
+    check_work_dirs
 
     log_step "Fetching sources"
     fetch_source linux "$REPO_URL" "$BRANCH"
