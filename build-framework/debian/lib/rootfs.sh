@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # ============================================================
 # Root filesystem functions for build-debian.sh (sourced).
+#
+# build_rootfs installs Debian and the packages with mmdebstrap. Everything
+# after it works on the finished directory, with plain "chroot <rootfs>" for
+# commands that must run inside it. configure_rootfs mounts /proc and /sys
+# for those, nothing more: no package installs here, they belong in
+# debian/packages/*.list.
 # ============================================================
 
 DEBIAN_DIR="${FRAMEWORK_DIR}/debian"
 DEBIAN_KEYRING="/usr/share/keyrings/debian-archive-keyring.gpg"
+# Supplementary groups of DEFAULT_USER (the ones that exist in the image)
+USER_GROUPS=(sudo adm audio video render input plugdev netdev bluetooth lpadmin)
 
 # Prints the packages of the given list files as a comma separated list
 read_package_list() {
@@ -24,14 +32,15 @@ package_lists() {
 # build_rootfs <rootfs-dir>
 build_rootfs() {
     local rootfs=$1
-    local -a lists hooks=() dpkg_opts=()
+    local -a lists setup_hook=() dpkg_opts=()
     mapfile -t lists < <(package_lists)
 
     log_step "Building Debian ${DEBIAN_SUITE} (arm64) + GNOME root filesystem (${DESKTOP_PROFILE} profile)"
 
     if [[ "$DESKTOP_PROFILE" == "minimal" ]]; then
-        # Must be in place before apt resolves the package set
-        hooks+=(--setup-hook="mkdir -p \"\$1/etc/apt/preferences.d\" && cp '${DEBIAN_DIR}/apt/rock5b-blocklist.pref' \"\$1/etc/apt/preferences.d/\"")
+        # The blocklist must be in place before apt resolves the package set,
+        # which happens inside mmdebstrap: the one thing that needs a hook
+        setup_hook=(--setup-hook="mkdir -p \"\$1/etc/apt/preferences.d\" && cp '${DEBIAN_DIR}/apt/rock5b-blocklist.pref' \"\$1/etc/apt/preferences.d/\"")
     fi
     if [[ "$EXCLUDE_DOCS" == "true" ]]; then
         # mmdebstrap keeps these in /etc/dpkg/dpkg.cfg.d/99mmdebstrap on the image
@@ -42,10 +51,6 @@ build_rootfs() {
             --dpkgopt='path-exclude=/usr/share/info/*'
         )
     fi
-    hooks+=(--customize-hook="bash '${DEBIAN_DIR}/hooks/customize.sh' \"\$1\"")
-
-    # Read by the customize hook
-    export DEFAULT_USER DEFAULT_PASS LOCALE TIMEZONE KEYBOARD_LAYOUT WIFI_COUNTRY AUTOLOGIN
 
     mkdir -p "$rootfs"
     mmdebstrap \
@@ -57,7 +62,7 @@ build_rootfs() {
         --aptopt='Acquire::Retries "3"' \
         --include="$(read_package_list "${lists[@]}")" \
         "${dpkg_opts[@]}" \
-        "${hooks[@]}" \
+        "${setup_hook[@]}" \
         "$DEBIAN_SUITE" \
         "$rootfs" \
         "deb ${DEBIAN_MIRROR} ${DEBIAN_SUITE} ${DEBIAN_COMPONENTS}" \
@@ -110,12 +115,47 @@ install_extra_firmware() {
     done
 }
 
-# finalize_rootfs <rootfs-dir> <root-partuuid> <boot-partuuid>
-# Settings that must survive mmdebstrap's own cleanup, applied once it's done.
-finalize_rootfs() {
-    local rootfs=$1 root_partuuid=$2 boot_partuuid=$3
-    log_step "Finalizing root filesystem"
+# ------------------------------------------------------------
+# Configuration
+# ------------------------------------------------------------
 
+# configure_rootfs <rootfs-dir> <root-partuuid> <boot-partuuid>
+configure_rootfs() {
+    local rootfs=$1 root_partuuid=$2 boot_partuuid=$3
+    log_step "Configuring root filesystem"
+
+    # systemctl calls a chroot without them "not a supported mode of operation".
+    # If a step fails, cleanup() in build-debian.sh unmounts them.
+    mount -t proc proc "${rootfs}/proc"
+    mount -t sysfs sysfs "${rootfs}/sys"
+
+    install_overlay "$rootfs"
+    configure_network "$rootfs"
+    configure_apt_sources "$rootfs"
+    write_fstab "$rootfs" "$root_partuuid" "$boot_partuuid"
+    configure_locale "$rootfs"
+    create_user "$rootfs"
+    configure_gdm "$rootfs"
+    enable_services "$rootfs"
+    clear_machine_identity "$rootfs"
+
+    # Before mkfs.ext4 -d copies the tree
+    umount "${rootfs}/sys" "${rootfs}/proc"
+}
+
+# install_overlay <rootfs-dir>: the files from debian/overlay, owned by root
+install_overlay() {
+    local rootfs=$1
+    log_info "Installing configuration files from debian/overlay"
+    rsync -a --chown=0:0 "${DEBIAN_DIR}/overlay/" "${rootfs}/"
+    chmod 0755 "${rootfs}/usr/local/sbin/rock5b-firstboot"
+    # Schema overrides from the overlay only take effect once compiled
+    chroot "$rootfs" glib-compile-schemas /usr/share/glib-2.0/schemas
+}
+
+# configure_network <rootfs-dir>
+configure_network() {
+    local rootfs=$1
     log_info "Hostname: ${IMAGE_HOSTNAME}"
     echo "$IMAGE_HOSTNAME" > "${rootfs}/etc/hostname"
     cat > "${rootfs}/etc/hosts" <<EOF
@@ -129,6 +169,15 @@ EOF
     # NetworkManager writes resolv.conf itself; don't ship the build host's
     rm -f "${rootfs}/etc/resolv.conf"
 
+    if [[ -n "$WIFI_COUNTRY" ]]; then
+        log_info "Wi-Fi regulatory domain: ${WIFI_COUNTRY}"
+        echo "options cfg80211 ieee80211_regdom=${WIFI_COUNTRY}" > "${rootfs}/etc/modprobe.d/cfg80211.conf"
+    fi
+}
+
+# configure_apt_sources <rootfs-dir>
+configure_apt_sources() {
+    local rootfs=$1
     log_info "APT sources (deb822)"
     rm -f "${rootfs}/etc/apt/sources.list"
     cat > "${rootfs}/etc/apt/sources.list.d/debian.sources" <<EOF
@@ -136,27 +185,121 @@ Types: deb
 URIs: ${DEBIAN_MIRROR}
 Suites: ${DEBIAN_SUITE} ${DEBIAN_SUITE}-updates
 Components: ${DEBIAN_COMPONENTS}
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Signed-By: ${DEBIAN_KEYRING}
 
 Types: deb
 URIs: ${DEBIAN_SECURITY_MIRROR}
 Suites: ${DEBIAN_SUITE}-security
 Components: ${DEBIAN_COMPONENTS}
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+Signed-By: ${DEBIAN_KEYRING}
 EOF
+}
 
+# write_fstab <rootfs-dir> <root-partuuid> <boot-partuuid>
+write_fstab() {
+    local rootfs=$1 root_partuuid=$2 boot_partuuid=$3
     log_info "fstab"
     cat > "${rootfs}/etc/fstab" <<EOF
 # <file system>  <mount point>  <type>  <options>  <dump>  <pass>
 PARTUUID=${root_partuuid}  /      ext4  defaults,noatime              0  1
 PARTUUID=${boot_partuuid}  /boot  vfat  defaults,noatime,umask=0022   0  2
 EOF
+}
 
-    # Per-machine identity is generated on first boot
+# configure_locale <rootfs-dir>: locale, timezone and keyboard layout
+configure_locale() {
+    local rootfs=$1
+    local locale_gen="${rootfs}/etc/locale.gen"
+    log_info "Locale ${LOCALE}, timezone ${TIMEZONE}, keyboard ${KEYBOARD_LAYOUT}"
+
+    if grep -q "^# *${LOCALE} " "$locale_gen"; then
+        sed -i "s/^# *\(${LOCALE} \)/\1/" "$locale_gen"
+    elif ! grep -q "^${LOCALE} " "$locale_gen"; then
+        echo "${LOCALE} ${LOCALE#*.}" >> "$locale_gen"
+    fi
+    chroot "$rootfs" locale-gen >/dev/null
+    echo "LANG=${LOCALE}" > "${rootfs}/etc/default/locale"
+
+    [[ -e "${rootfs}/usr/share/zoneinfo/${TIMEZONE}" ]] || die "Unknown timezone: ${TIMEZONE}"
+    ln -sf "/usr/share/zoneinfo/${TIMEZONE}" "${rootfs}/etc/localtime"
+    echo "$TIMEZONE" > "${rootfs}/etc/timezone"
+
+    cat > "${rootfs}/etc/default/keyboard" <<EOF
+XKBMODEL="pc105"
+XKBLAYOUT="${KEYBOARD_LAYOUT}"
+XKBVARIANT=""
+XKBOPTIONS=""
+BACKSPACE="guess"
+EOF
+}
+
+# create_user <rootfs-dir>: DEFAULT_USER with sudo rights; root stays locked
+create_user() {
+    local rootfs=$1 group groups=()
+    log_info "Creating user ${DEFAULT_USER}"
+
+    for group in "${USER_GROUPS[@]}"; do
+        if chroot "$rootfs" getent group "$group" >/dev/null; then
+            groups+=("$group")
+        fi
+    done
+
+    chroot "$rootfs" useradd --create-home --shell /bin/bash \
+        --groups "$(IFS=,; echo "${groups[*]}")" "$DEFAULT_USER"
+    printf '%s:%s\n' "$DEFAULT_USER" "$DEFAULT_PASS" | chroot "$rootfs" chpasswd
+    chroot "$rootfs" passwd --lock root >/dev/null
+}
+
+# configure_gdm <rootfs-dir>
+configure_gdm() {
+    local rootfs=$1 autologin="false"
+    if [[ ! -d "${rootfs}/etc/gdm3" ]]; then
+        log_warn "gdm3 is not installed, skipping display manager configuration"
+        return 0
+    fi
+
+    # GDM starts the Wayland session by default; this only keeps it from
+    # falling back to Xorg and sets up automatic login
+    log_info "Configuring GDM (Wayland)"
+    [[ "$AUTOLOGIN" == "true" ]] && autologin="true"
+    cat > "${rootfs}/etc/gdm3/daemon.conf" <<EOF
+# Written by build-debian.sh (debian/lib/rootfs.sh)
+[daemon]
+WaylandEnable=true
+AutomaticLoginEnable=${autologin}
+AutomaticLogin=${DEFAULT_USER}
+
+[security]
+
+[xdmcp]
+
+[chooser]
+
+[debug]
+EOF
+    [[ "$autologin" == "false" ]] || log_info "Enabling automatic login for ${DEFAULT_USER}"
+}
+
+# enable_services <rootfs-dir>
+enable_services() {
+    local rootfs=$1
+    log_info "Enabling services"
+    chroot "$rootfs" systemctl enable --quiet rock5b-firstboot.service NetworkManager.service ssh.service
+    chroot "$rootfs" systemctl set-default --quiet graphical.target
+}
+
+# clear_machine_identity <rootfs-dir>: every board generates its own on first
+# boot (systemd writes machine-id, rock5b-firstboot the SSH host keys)
+clear_machine_identity() {
+    local rootfs=$1
     log_info "Removing machine-id and SSH host keys (regenerated on first boot)"
     : > "${rootfs}/etc/machine-id"
     rm -f "${rootfs}"/etc/ssh/ssh_host_*
 }
+
+# ------------------------------------------------------------
+# Verification
+# ------------------------------------------------------------
 
 # verify_rootfs <rootfs-dir> <kernel-release>
 verify_rootfs() {
@@ -170,7 +313,6 @@ verify_rootfs() {
         usr/bin/gnome-shell \
         usr/sbin/gdm3 \
         usr/share/wayland-sessions/gnome.desktop \
-        usr/sbin/plymouthd \
         usr/sbin/NetworkManager \
         usr/bin/growpart \
         "usr/lib/modules/${release}/modules.dep" \

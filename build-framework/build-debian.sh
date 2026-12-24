@@ -6,7 +6,7 @@
 #
 # Settings:     debian/config.sh (overridable from the environment)
 # Packages:     debian/packages/*.list
-# Rootfs files: debian/overlay/, debian/hooks/customize.sh
+# Rootfs files: debian/overlay/, configuration in debian/lib/rootfs.sh
 # ============================================================
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"
@@ -20,7 +20,9 @@ KERNEL_DTB="${KERNEL_OUT}/dtbs/${BOARD_DTB}"
 KERNEL_OVERLAYS="${KERNEL_OUT}/dtbs/overlays"
 UBOOT_BIN="${OUTPUT_DIR}/bootloader/u-boot-rockchip.bin"
 IMAGE_DIR="${OUTPUT_DIR}/debian"
-IMAGE_FILE="${IMAGE_DIR}/rock5b-debian-${DEBIAN_SUITE}-gnome.img"
+# Named after the build's start time (local time, yymmdd-HHMM), e.g.
+# rock5b-debian-trixie-gnome-271231-2359.img
+IMAGE_FILE="${IMAGE_DIR}/rock5b-debian-${DEBIAN_SUITE}-gnome-$(date +%y%m%d-%H%M).img"
 
 WORK_DIR=""
 
@@ -83,7 +85,7 @@ main() {
     build_rootfs "$rootfs"
     install_kernel_modules "$rootfs" "$KERNEL_OUT" "$KERNEL_RELEASE"
     install_extra_firmware "$rootfs"
-    finalize_rootfs "$rootfs" "$root_partuuid" "$boot_partuuid"
+    configure_rootfs "$rootfs" "$root_partuuid" "$boot_partuuid"
     verify_rootfs "$rootfs" "$KERNEL_RELEASE"
 
     make_root_partition "$rootfs" "$root_img"

@@ -24,13 +24,13 @@ EXCLUDE_DOCS="${EXCLUDE_DOCS:-true}"
 IMAGE_HOSTNAME="${IMAGE_HOSTNAME:-rock5b}"
 DEFAULT_USER="${DEFAULT_USER:-debian}"
 DEFAULT_PASS="${DEFAULT_PASS:-debian}"
-LOCALE="${LOCALE:-en_US.UTF-8}"
+LOCALE="${LOCALE:-en_GB.UTF-8}"
 TIMEZONE="${TIMEZONE:-${TZ:-Etc/UTC}}"
 KEYBOARD_LAYOUT="${KEYBOARD_LAYOUT:-us}"
 # Two-letter regulatory domain for Wi-Fi (e.g. NL). Empty = kernel default.
 WIFI_COUNTRY="${WIFI_COUNTRY:-}"
 # Log in to GNOME automatically as DEFAULT_USER
-AUTOLOGIN="${AUTOLOGIN:-false}"
+AUTOLOGIN="${AUTOLOGIN:-true}"
 
 # ---- Boot ----
 BOARD_DTB="${BOARD_DTB:-rk3588-rock-5b.dtb}"
@@ -38,9 +38,7 @@ BOARD_DTB="${BOARD_DTB:-rk3588-rock-5b.dtb}"
 # output/linux/dtbs/overlays). rock5b-m2-sdio powers SDIO Wi-Fi/Bluetooth
 # modules (Radxa A2, A3) in the M.2 slot; harmless for PCIe/USB modules.
 DTB_OVERLAYS="${DTB_OVERLAYS-rock5b-m2-sdio.dtbo}"
-# Graphical boot splash (Plymouth) and a quiet kernel. Set to false to see
-# all boot messages on HDMI and the serial console.
-BOOT_SPLASH="${BOOT_SPLASH:-false}"
+# Appended to the kernel command line (e.g. "quiet")
 KERNEL_CMDLINE_EXTRA="${KERNEL_CMDLINE_EXTRA:-}"
 
 # ---- Image layout ----

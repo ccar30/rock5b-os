@@ -77,20 +77,17 @@ make_boot_partition() {
         log_info "Device tree overlay: ${overlay}"
     done
 
-    # ttyS2 is the debug UART; the last console= gets the kernel messages and emergency shell
-    cmdline="root=PARTUUID=${root_partuuid} rootfstype=ext4 rootwait rw console=ttyS2,1500000n8 console=tty1"
-    if [[ "$BOOT_SPLASH" == "true" ]]; then
-        cmdline+=" quiet splash plymouth.ignore-serial-consoles"
-    else
-        # Plymouth would otherwise run in text mode and replay the whole kernel
-        # log on every console, the serial one included
-        cmdline+=" plymouth.enable=0"
-    fi
-    cmdline+=" ${KERNEL_CMDLINE_EXTRA}"
+    # ttyS2 is the debug UART; the last console= gets the kernel messages and emergency shell.
+    # ro: systemd-fsck-root checks the root filesystem only while it's read-only,
+    # then systemd-remount-fs makes it read-write (fstab). fsck.repair=yes: fix
+    # whatever it finds instead of stopping in emergency mode, which is no use
+    # with the root account locked.
+    # plymouth.enable=0: Plymouth still gets installed (desktop-base recommends
+    # it), and without "splash" it would replay the kernel log on every console
+    cmdline="root=PARTUUID=${root_partuuid} rootfstype=ext4 rootwait ro fsck.repair=yes console=ttyS2,1500000n8 console=tty1 plymouth.enable=0 ${KERNEL_CMDLINE_EXTRA}"
 
     {
         echo "# Device tree overlays (FDTOVERLAYS, space separated) are in /dtbs/overlays."
-        echo "# Remove \"quiet splash\" from APPEND to see all boot messages."
         echo "DEFAULT debian"
         echo "TIMEOUT 20"
         echo

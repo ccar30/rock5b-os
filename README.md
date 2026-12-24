@@ -22,8 +22,6 @@ Everything runs inside a Docker container with Ubuntu Noble, that's where the sc
 ./build-debian.sh
 ```
 
-`sources/` and `build/` are Docker named volumes (`rock5b-sources`, `rock5b-build`), not folders on the Mac: macOS filesystems are case-insensitive, and the kernel has files whose names differ only in case. The scripts refuse to run if those directories are case-insensitive. To reach the files from macOS, use `docker cp` or look inside the container. `docker volume rm rock5b-sources rock5b-build` throws them away (the next build clones and compiles again).
-
 ## Directory layout (inside `build-framework/`)
 
 | Directory | Contents |
@@ -32,7 +30,9 @@ Everything runs inside a Docker container with Ubuntu Noble, that's where the sc
 | `build/`   | out-of-tree build directories for U-Boot, TF-A, the kernel and its device tree overlays |
 | `output/bootloader/` | `u-boot-rockchip.bin` (SD/eMMC), `u-boot-rockchip-spi.bin` (SPI flash), `rk3588_loader_*.bin` (maskrom USB loader) |
 | `output/linux/` | `Image`, `dtbs/` (with `overlays/`), stripped `modules/`, the kernel config |
-| `output/debian/` | the disk image and its sha256 |
+| `output/debian/` | the disk image, named after the build time (`rock5b-debian-trixie-gnome-<yymmdd-HHMM>.img`), and its sha256 |
+
+`sources/` and `build/` are Docker named volumes (`rock5b-sources`, `rock5b-build`), not folders on the Mac: macOS filesystems are case-insensitive, and the kernel has files whose names differ only in case. The scripts refuse to run if those directories are case-insensitive. To reach the files from macOS, use `docker cp` or look inside the container. `docker volume rm rock5b-sources rock5b-build` throws them away (the next build clones and compiles again).
 
 Configuration lives next to the scripts:
 
@@ -44,7 +44,7 @@ Configuration lives next to the scripts:
 
 ## The Debian image
 
-- Debian trixie, GNOME (`gnome-core`) on Wayland with GDM, and Firefox ESR. An optional Plymouth boot splash (`BOOT_SPLASH=true`) shows the Debian theme.
+- Debian trixie, GNOME (`gnome-core`) on Wayland with GDM, and Firefox ESR. There's no boot splash: the boot messages show on HDMI and the serial console.
 - GPU acceleration through Panthor + Mesa, HDMI video and audio, PipeWire.
 - Hardware video decoding on the RK3588 VPUs (H.264, HEVC, VP8, AV1, MPEG-2; VP9 has no hardware decoder in this kernel) through the V4L2 stateless API, used by GStreamer applications like GNOME Videos. Firefox, Chromium, mpv and VLC don't support it.
 - NetworkManager for Ethernet (RTL8125B) and Wi-Fi. Firmware is included for the usual M.2 E-key cards: Radxa A8 / Realtek, Intel, MediaTek, Qualcomm and Broadcom. Bluetooth uses BlueZ.
@@ -55,7 +55,7 @@ Configuration lives next to the scripts:
 - The root partition is only as big as its content plus `ROOT_HEADROOM_MB`. On first boot it grows to fill the SD card, eMMC or NVMe drive. Unique SSH host keys are also generated on first boot.
 - Default login: `debian` / `debian`. The root account is locked; use `sudo`.
 
-Settings such as user, password, locale, timezone, keyboard, Wi-Fi country, device tree overlays, autologin, boot splash, desktop profile, image compression and partition sizes are in `debian/config.sh`. Any of them can be overridden from the environment:
+Settings such as user, password, locale, timezone, keyboard, Wi-Fi country, device tree overlays, autologin, extra kernel parameters, desktop profile, image compression and partition sizes are in `debian/config.sh`. Any of them can be overridden from the environment:
 
 ```sh
 DEFAULT_USER=me DEFAULT_PASS=secret WIFI_COUNTRY=NL COMPRESS_IMAGE=xz ./build-debian.sh
@@ -65,17 +65,19 @@ DEFAULT_USER=me DEFAULT_PASS=secret WIFI_COUNTRY=NL COMPRESS_IMAGE=xz ./build-de
 |------|---------|
 | `debian/packages/*.list` | packages to install (`desktop-full.list` only with `DESKTOP_PROFILE=full`) |
 | `debian/apt/rock5b-blocklist.pref` | recommended packages kept out of the minimal profile |
-| `debian/hooks/customize.sh` | configuration done inside the new rootfs (user, locale, GDM, services) |
 | `debian/overlay/` | files copied as-is into the rootfs (first-boot service, zram, NetworkManager, suspend and GTK settings) |
-| `debian/lib/` | rootfs and disk image functions used by `build-debian.sh` |
+| `debian/lib/rootfs.sh` | builds the rootfs with `mmdebstrap` and configures it (user, locale, GDM, network, fstab, services) |
+| `debian/lib/image.sh` | creates the partitions, `extlinux.conf` and the disk image |
 
 ### Flashing
 
 ```sh
-sudo dd if=rock5b-debian-trixie-gnome.img of=/dev/<sdcard> bs=4M status=progress conv=fsync
+sudo dd if=rock5b-debian-trixie-gnome-271231-2359.img of=/dev/<sdcard> bs=4M status=progress conv=fsync
 ```
 
-The serial console is on the debug UART (`ttyS2`, 1500000 baud). With `BOOT_SPLASH=false` it shows every boot message. With the splash enabled the kernel is quiet there too: remove `quiet splash` from `/boot/extlinux/extlinux.conf` when debugging.
+Each build replaces the previous image in `output/debian/`.
+
+The serial console is on the debug UART (`ttyS2`, 1500000 baud) and shows every boot message. For a quieter boot, set `KERNEL_CMDLINE_EXTRA=quiet` or add `quiet` to `APPEND` in `/boot/extlinux/extlinux.conf`.
 
 ### Known issues
 
@@ -91,3 +93,12 @@ The serial console is on the debug UART (`ttyS2`, 1500000 baud). With `BOOT_SPLA
   - `build-kernel.sh` also produces a `linux-image-<release>.deb` (the kernel's `make bindeb-pkg` target), with a build number in the release name so rebuilds of the same source don't overwrite each other's modules.
   - The image gets a kernel install/remove hook (`/etc/kernel/postinst.d`, `postrm.d`) that copies the kernel and device tree into `/boot` and rewrites `extlinux.conf`: the newest kernel as the default, the previous one as a fallback entry in U-Boot's menu (`PROMPT 1`, shown on the serial console).
   - Updating then becomes `sudo apt install ./linux-image-*.deb` and a reboot, and `apt remove` cleans out old kernels.
+- **Initramfs.** The image boots without one: storage, ext4, vfat and the display driver are built into the kernel, and the kernel finds the root partition by `PARTUUID` on its own. An initramfs becomes worth it:
+  - once the kernel is a Debian package: Debian's kernel hooks rebuild the initramfs automatically when `initramfs-tools` is installed, so keeping it in sync with the modules costs nothing. With the kernel copied by hand, a forgotten rebuild leaves a stale initramfs.
+  - for an encrypted root (LUKS), LVM or RAID: unlocking or assembling the root filesystem needs userspace before it's mounted.
+  - What it takes: `initramfs-tools` in the image, `update-initramfs` during the build, `initrd.img` on the boot partition and an `INITRD` line in `extlinux.conf` (the kernel already has `BLK_DEV_INITRD`). The USB-C power delivery drivers stay built in either way: they have to talk to the power supply within 5 seconds of power-on.
+- **Root filesystem over NFS.** The board mounts its root filesystem from a server instead of the SD card, eMMC or NVMe drive, which makes trying out changes quick.
+  - The kernel already has the NFS client and NFS root support built in (`NFS_FS`, `ROOT_NFS`, `IP_PNP_DHCP`, from the arm64 `defconfig`). The Ethernet driver (`R8169`) is a module, though. Either build it in, or use an initramfs (Debian's `initramfs-tools` supports NFS root with `boot=nfs`). Built in, it can't load its firmware patch before the root filesystem is there, which the RTL8125B usually works without.
+  - On the image side: `build-debian.sh` already builds the rootfs as a directory before turning it into ext4, so it could also produce a tarball to unpack into the NFS export. fstab would drop the root partition, and the kernel command line becomes `root=/dev/nfs nfsroot=<server>:<path> ip=dhcp`. The first-boot resize already skips a root that isn't a partition. NetworkManager has to leave the interface the root filesystem is on alone.
+  - U-Boot could also fetch the kernel and device tree over the network (TFTP, or PXE with the same extlinux format), so a board with U-Boot in SPI flash would need no storage at all. Whether this U-Boot build drives the RTL8125B still needs checking.
+  - Mounting NFS shares on a normally booted system needs nothing from the build: install `nfs-common` on the board.

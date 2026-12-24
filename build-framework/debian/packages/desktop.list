@@ -4,11 +4,6 @@
 gnome-core
 firefox-esr
 
-# boot splash (Debian theme from desktop-base)
-plymouth
-plymouth-themes
-desktop-base
-
 # graphics: Mesa (Panthor / Panfrost GL and PanVK Vulkan) + diagnostics
 libgl1-mesa-dri
 mesa-vulkan-drivers
