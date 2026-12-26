@@ -9,6 +9,8 @@ Lastly, `build-debian.sh` uses `mmdebstrap` to build a bootable Debian (trixie) 
 
 Everything runs inside a Docker container with Ubuntu Noble, that's where the scripts run. The infra scripts are in the root of the repository.
 
+![fastfetch](https://raw.githubusercontent.com/ccar30/rock5b-os/refs/heads/main/fastfetch.png)
+
 ## Usage
 
 ```sh
