@@ -15,7 +15,8 @@ container (Ubuntu 24.04), where `build-framework/` is mounted at
 `/build-framework`. On an arm64 host (an Apple Silicon Mac, for example) the
 container is native arm64: no qemu is involved, and `aarch64-linux-gnu-`
 still works as `CROSS_COMPILE`. On an x86_64 host, `build-debian.sh` needs a
-qemu-aarch64 binfmt handler.
+qemu-aarch64 binfmt handler, registered on the Docker host with the F flag
+(e.g. `tonistiigi/binfmt`). The image itself has no qemu.
 
 ## Layout
 
@@ -71,6 +72,11 @@ build-framework/
   explaining why. Never set the same symbol twice (the last one silently
   wins); `build-kernel.sh` warns about duplicates and about options that
   `olddefconfig` dropped.
+- **Container packages:** the `Dockerfile` installs with
+  `--no-install-recommends` and lists only what the scripts use, grouped in a
+  comment. A script that starts using a new tool needs its package added
+  there (and the command in `require_cmds`). Recommends used to pull in about
+  1 GB of unused tools (mostly the Clang/LLVM stack).
 - **Linting:** run shellcheck before handing work back (see below). There are
   no other tests.
 - **Commits:** nothing is committed unless the user asks.
@@ -129,6 +135,7 @@ make -C sources/linux O=/tmp/kb ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- oldd
   makes apt fail.
 - **Environment gotchas:**
   - The `noble-workspace` image may be older than the `Dockerfile`; Install missing tools in the throwaway container.
+    The image has no apt lists, so run `apt-get update` first.
   - Don't run two rootfs builds in parallel; mirror connections time out.
   - The Debian mirrors use `http://`: APT verifies the GPG signatures anyway,
     and plain http also works behind TLS-intercepting proxies. Keep it that
